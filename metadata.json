@@ -1,0 +1,8 @@
+{
+  "name": "Remix Arcade Game Generator - Managed Agent",
+  "description": "create your own  html5 three.js games of extremely high quality graphics and design\n",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,719 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public creator and 3D character profile in Player One (zero PII stored).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public player display name.",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "handle": {
+          "type": "string",
+          "description": "Player @handle.",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarColor": {
+          "type": "string",
+          "description": "Hex color for player avatar badge.",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "bio": {
+          "type": "string",
+          "description": "Short player bio or lounge motto.",
+          "minLength": 0,
+          "maxLength": 180
+        },
+        "avatarBody": {
+          "type": "string",
+          "enum": ["runner", "knight", "street", "mecha", "void"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarHat": {
+          "type": "string",
+          "enum": ["none", "visor", "crown", "headphones", "crest", "halo"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarBack": {
+          "type": "string",
+          "enum": ["none", "jetpack", "cape", "wings", "pack"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarPrimary": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarAccent": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarSkin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "handle",
+        "avatarColor",
+        "bio",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublishedGame": {
+      "title": "PublishedGame",
+      "description": "Playable 3D Three.js game published to the Player One social feed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "unlisted", "private"],
+          "minLength": 6,
+          "maxLength": 8
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "authorHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "authorAvatarColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "tagline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "genre": {
+          "type": "string",
+          "enum": ["racer", "shooter", "platformer", "maze", "arena", "dodger"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "lighting": {
+          "type": "string",
+          "enum": ["golden-dusk", "emerald-ruins", "deep-orbital", "alpine-twilight"],
+          "minLength": 8,
+          "maxLength": 24
+        },
+        "heroName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "heroSpec": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "worldSpec": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "collectible": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "signatureMechanic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "controlsSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "objective": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "secondaryColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "source": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 45000
+        },
+        "remixedFromId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "remixedFromTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "remixedFromAuthor": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 48
+        },
+        "likesCount": {
+          "type": "number"
+        },
+        "commentsCount": {
+          "type": "number"
+        },
+        "remixesCount": {
+          "type": "number"
+        },
+        "playsCount": {
+          "type": "number"
+        },
+        "highScore": {
+          "type": "number"
+        },
+        "highScoreHolder": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 48
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "visibility",
+        "authorUid",
+        "authorName",
+        "authorHandle",
+        "authorAvatarColor",
+        "title",
+        "tagline",
+        "genre",
+        "lighting",
+        "heroName",
+        "heroSpec",
+        "worldSpec",
+        "collectible",
+        "signatureMechanic",
+        "controlsSummary",
+        "objective",
+        "accentColor",
+        "secondaryColor",
+        "source",
+        "remixedFromId",
+        "remixedFromTitle",
+        "remixedFromAuthor",
+        "likesCount",
+        "commentsCount",
+        "remixesCount",
+        "playsCount",
+        "highScore",
+        "highScoreHolder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GameLike": {
+      "title": "GameLike",
+      "description": "User like document inside a published game's likes subcollection.",
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["gameId", "userId", "createdAt"]
+    },
+    "GameComment": {
+      "title": "GameComment",
+      "description": "Community comment on a published 3D game.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "authorHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "authorAvatarColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "gameId",
+        "authorUid",
+        "authorName",
+        "authorHandle",
+        "authorAvatarColor",
+        "text",
+        "createdAt"
+      ]
+    },
+    "SocialRoom": {
+      "title": "SocialRoom",
+      "description": "Habbo-style 3D social lounge room where players walk, chat, and launch 3D games together.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"],
+          "minLength": 6,
+          "maxLength": 6
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["plaza", "arcade", "rooftop", "arena"],
+          "minLength": 5,
+          "maxLength": 16
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "featuredGameId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "featuredGameTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "visibility",
+        "name",
+        "theme",
+        "ownerUid",
+        "ownerHandle",
+        "featuredGameId",
+        "featuredGameTitle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomOccupant": {
+      "title": "RoomOccupant",
+      "description": "Real-time 3D character position, emote, and appearance of a player inside a social room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "motto": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "avatarBody": {
+          "type": "string",
+          "enum": ["runner", "knight", "street", "mecha", "void"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarHat": {
+          "type": "string",
+          "enum": ["none", "visor", "crown", "headphones", "crest", "halo"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarBack": {
+          "type": "string",
+          "enum": ["none", "jetpack", "cape", "wings", "pack"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarPrimary": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarAccent": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "avatarSkin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "rotationY": {
+          "type": "number"
+        },
+        "emote": {
+          "type": "string",
+          "enum": ["idle", "wave", "dance", "sit", "cheer"],
+          "minLength": 3,
+          "maxLength": 16
+        },
+        "lastBubble": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "roomId",
+        "displayName",
+        "handle",
+        "motto",
+        "avatarBody",
+        "avatarHat",
+        "avatarBack",
+        "avatarPrimary",
+        "avatarAccent",
+        "avatarSkin",
+        "x",
+        "z",
+        "rotationY",
+        "emote",
+        "lastBubble",
+        "updatedAt"
+      ]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Live chat message posted inside a Habbo-style social lounge room.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "authorHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "authorAccent": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "roomId",
+        "authorUid",
+        "authorName",
+        "authorHandle",
+        "authorAccent",
+        "text",
+        "createdAt"
+      ]
+    },
+    "SocialInvite": {
+      "title": "SocialInvite",
+      "description": "Direct invitation from one Player One user to another to join a 3D lounge room or play a game.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "fromHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "gameTitle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"],
+          "minLength": 7,
+          "maxLength": 8
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "fromUid",
+        "fromName",
+        "fromHandle",
+        "toUid",
+        "roomId",
+        "roomName",
+        "gameId",
+        "gameTitle",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public player & 3D character customization profiles (zero PII)."
+    },
+    "/published_games/{gameId}": {
+      "schema": { "$ref": "#/entities/PublishedGame" },
+      "description": "Public playable 3D games in the swipeable social feed."
+    },
+    "/published_games/{gameId}/likes/{likeUserId}": {
+      "schema": { "$ref": "#/entities/GameLike" },
+      "description": "Per-user likes synchronized atomically with likesCount."
+    },
+    "/published_games/{gameId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/GameComment" },
+      "description": "Community comments synchronized atomically with commentsCount."
+    },
+    "/social_rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/SocialRoom" },
+      "description": "Habbo-style 3D social rooms."
+    },
+    "/social_rooms/{roomId}/occupants/{userId}": {
+      "schema": { "$ref": "#/entities/RoomOccupant" },
+      "description": "Real-time 3D character presence and coordinates in a room."
+    },
+    "/social_rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Live chat messages inside a room."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/SocialInvite" },
+      "description": "Player-to-player room and game invitations."
+    }
+  }
+}

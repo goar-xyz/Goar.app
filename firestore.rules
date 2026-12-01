@@ -1,0 +1,569 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidGenre(g) {
+      return g is string && g.size() >= 4 && g.size() <= 16 && (
+        g == 'racer' || g == 'shooter' || g == 'platformer' || g == 'maze' || g == 'arena' || g == 'dodger'
+      );
+    }
+
+    function isValidLighting(l) {
+      return l is string && l.size() >= 8 && l.size() <= 24 && (
+        l == 'golden-dusk' || l == 'emerald-ruins' || l == 'deep-orbital' || l == 'alpine-twilight'
+      );
+    }
+
+    function isValidAvatarBody(v) {
+      return v is string && v.size() >= 4 && v.size() <= 16 && (
+        v == 'runner' || v == 'knight' || v == 'street' || v == 'mecha' || v == 'void'
+      );
+    }
+
+    function isValidAvatarHat(v) {
+      return v is string && v.size() >= 4 && v.size() <= 16 && (
+        v == 'none' || v == 'visor' || v == 'crown' || v == 'headphones' || v == 'crest' || v == 'halo'
+      );
+    }
+
+    function isValidAvatarBack(v) {
+      return v is string && v.size() >= 4 && v.size() <= 16 && (
+        v == 'none' || v == 'jetpack' || v == 'cape' || v == 'wings' || v == 'pack'
+      );
+    }
+
+    function isValidRoomTheme(v) {
+      return v is string && v.size() >= 5 && v.size() <= 16 && (
+        v == 'plaza' || v == 'arcade' || v == 'rooftop' || v == 'arena'
+      );
+    }
+
+    function isValidEmote(v) {
+      return v is string && v.size() >= 3 && v.size() <= 16 && (
+        v == 'idle' || v == 'wave' || v == 'dance' || v == 'sit' || v == 'cheer'
+      );
+    }
+
+    function isValidHex(v) {
+      return v is string && v.size() >= 4 && v.size() <= 16;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'handle', 'avatarColor', 'bio', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'handle', 'avatarColor', 'bio',
+          'avatarBody', 'avatarHat', 'avatarBack', 'avatarPrimary', 'avatarAccent', 'avatarSkin',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 32 && data.handle.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidHex(data.avatarColor)
+        && data.bio is string && data.bio.size() <= 180
+        && (!('avatarBody' in data) || isValidAvatarBody(data.avatarBody))
+        && (!('avatarHat' in data) || isValidAvatarHat(data.avatarHat))
+        && (!('avatarBack' in data) || isValidAvatarBack(data.avatarBack))
+        && (!('avatarPrimary' in data) || isValidHex(data.avatarPrimary))
+        && (!('avatarAccent' in data) || isValidHex(data.avatarAccent))
+        && (!('avatarSkin' in data) || isValidHex(data.avatarSkin))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublishedGame(data) {
+      return data.keys().hasAll([
+          'id', 'visibility', 'authorUid', 'authorName', 'authorHandle', 'authorAvatarColor',
+          'title', 'tagline', 'genre', 'lighting', 'heroName', 'heroSpec', 'worldSpec',
+          'collectible', 'signatureMechanic', 'controlsSummary', 'objective',
+          'accentColor', 'secondaryColor', 'source',
+          'remixedFromId', 'remixedFromTitle', 'remixedFromAuthor',
+          'likesCount', 'commentsCount', 'remixesCount', 'playsCount',
+          'highScore', 'highScoreHolder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'visibility', 'authorUid', 'authorName', 'authorHandle', 'authorAvatarColor',
+          'title', 'tagline', 'genre', 'lighting', 'heroName', 'heroSpec', 'worldSpec',
+          'collectible', 'signatureMechanic', 'controlsSummary', 'objective',
+          'accentColor', 'secondaryColor', 'source',
+          'remixedFromId', 'remixedFromTitle', 'remixedFromAuthor',
+          'likesCount', 'commentsCount', 'remixesCount', 'playsCount',
+          'highScore', 'highScoreHolder', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.visibility is string && data.visibility.size() >= 6 && data.visibility.size() <= 8
+        && (data.visibility == 'public' || data.visibility == 'unlisted' || data.visibility == 'private')
+        && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 48
+        && data.authorHandle is string && data.authorHandle.size() >= 2 && data.authorHandle.size() <= 32
+        && isValidHex(data.authorAvatarColor)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 64
+        && data.tagline is string && data.tagline.size() >= 1 && data.tagline.size() <= 160
+        && isValidGenre(data.genre)
+        && isValidLighting(data.lighting)
+        && data.heroName is string && data.heroName.size() >= 1 && data.heroName.size() <= 64
+        && data.heroSpec is string && data.heroSpec.size() >= 1 && data.heroSpec.size() <= 400
+        && data.worldSpec is string && data.worldSpec.size() >= 1 && data.worldSpec.size() <= 400
+        && data.collectible is string && data.collectible.size() >= 1 && data.collectible.size() <= 120
+        && data.signatureMechanic is string && data.signatureMechanic.size() >= 1 && data.signatureMechanic.size() <= 240
+        && data.controlsSummary is string && data.controlsSummary.size() >= 1 && data.controlsSummary.size() <= 180
+        && data.objective is string && data.objective.size() >= 1 && data.objective.size() <= 200
+        && isValidHex(data.accentColor)
+        && isValidHex(data.secondaryColor)
+        && data.source is string && data.source.size() >= 40 && data.source.size() <= 45000
+        && data.remixedFromId is string && data.remixedFromId.size() <= 128
+        && data.remixedFromTitle is string && data.remixedFromTitle.size() <= 64
+        && data.remixedFromAuthor is string && data.remixedFromAuthor.size() <= 48
+        && data.likesCount is int && data.likesCount >= 0
+        && data.commentsCount is int && data.commentsCount >= 0
+        && data.remixesCount is int && data.remixesCount >= 0
+        && data.playsCount is int && data.playsCount >= 0
+        && data.highScore is int && data.highScore >= 0
+        && data.highScoreHolder is string && data.highScoreHolder.size() <= 48
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isImmutableGameFieldsUnchanged() {
+      return incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().remixedFromId == existing().remixedFromId
+        && incoming().remixedFromTitle == existing().remixedFromTitle
+        && incoming().remixedFromAuthor == existing().remixedFromAuthor;
+    }
+
+    function isValidGameLike(data) {
+      return data.keys().hasAll(['gameId', 'userId', 'createdAt'])
+        && data.keys().hasOnly(['gameId', 'userId', 'createdAt'])
+        && isValidId(data.gameId)
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGameComment(data) {
+      return data.keys().hasAll(['id', 'gameId', 'authorUid', 'authorName', 'authorHandle', 'authorAvatarColor', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'gameId', 'authorUid', 'authorName', 'authorHandle', 'authorAvatarColor', 'text', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.gameId)
+        && isValidId(data.authorUid)
+        && data.authorUid == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 48
+        && data.authorHandle is string && data.authorHandle.size() >= 2 && data.authorHandle.size() <= 32
+        && isValidHex(data.authorAvatarColor)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 280
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSocialRoom(data) {
+      return data.keys().hasAll([
+          'id', 'visibility', 'name', 'theme', 'ownerUid', 'ownerHandle',
+          'featuredGameId', 'featuredGameTitle', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'visibility', 'name', 'theme', 'ownerUid', 'ownerHandle',
+          'featuredGameId', 'featuredGameTitle', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.visibility is string && data.visibility.size() == 6 && data.visibility == 'public'
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 48
+        && isValidRoomTheme(data.theme)
+        && isValidId(data.ownerUid)
+        && data.ownerHandle is string && data.ownerHandle.size() >= 2 && data.ownerHandle.size() <= 32
+        && data.featuredGameId is string && data.featuredGameId.size() <= 128
+        && data.featuredGameTitle is string && data.featuredGameTitle.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomOccupant(data) {
+      return data.keys().hasAll([
+          'uid', 'roomId', 'displayName', 'handle', 'motto',
+          'avatarBody', 'avatarHat', 'avatarBack', 'avatarPrimary', 'avatarAccent', 'avatarSkin',
+          'x', 'z', 'rotationY', 'emote', 'lastBubble', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'roomId', 'displayName', 'handle', 'motto',
+          'avatarBody', 'avatarHat', 'avatarBack', 'avatarPrimary', 'avatarAccent', 'avatarSkin',
+          'x', 'z', 'rotationY', 'emote', 'lastBubble', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidId(data.roomId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 32
+        && data.motto is string && data.motto.size() <= 120
+        && isValidAvatarBody(data.avatarBody)
+        && isValidAvatarHat(data.avatarHat)
+        && isValidAvatarBack(data.avatarBack)
+        && isValidHex(data.avatarPrimary)
+        && isValidHex(data.avatarAccent)
+        && isValidHex(data.avatarSkin)
+        && data.x is number && data.x >= -24 && data.x <= 24
+        && data.z is number && data.z >= -24 && data.z <= 24
+        && data.rotationY is number && data.rotationY >= -12.6 && data.rotationY <= 12.6
+        && isValidEmote(data.emote)
+        && data.lastBubble is string && data.lastBubble.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomMessage(data) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'authorUid', 'authorName', 'authorHandle', 'authorAccent', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'roomId', 'authorUid', 'authorName', 'authorHandle', 'authorAccent', 'text', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.roomId)
+        && isValidId(data.authorUid)
+        && data.authorUid == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 48
+        && data.authorHandle is string && data.authorHandle.size() >= 2 && data.authorHandle.size() <= 32
+        && isValidHex(data.authorAccent)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSocialInvite(data) {
+      return data.keys().hasAll([
+          'id', 'fromUid', 'fromName', 'fromHandle', 'toUid',
+          'roomId', 'roomName', 'gameId', 'gameTitle', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'fromUid', 'fromName', 'fromHandle', 'toUid',
+          'roomId', 'roomName', 'gameId', 'gameTitle', 'status', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.fromUid)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 48
+        && data.fromHandle is string && data.fromHandle.size() >= 2 && data.fromHandle.size() <= 32
+        && isValidId(data.toUid)
+        && isValidId(data.roomId)
+        && data.roomName is string && data.roomName.size() >= 1 && data.roomName.size() <= 48
+        && data.gameId is string && data.gameId.size() <= 128
+        && data.gameTitle is string && data.gameTitle.size() <= 64
+        && data.status is string && data.status.size() >= 7 && data.status.size() <= 8
+        && (data.status == 'pending' || data.status == 'accepted' || data.status == 'declined')
+        && data.createdAt is timestamp;
+    }
+
+    // Connection health check endpoint
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // Public Player & 3D Character Profiles (Zero PII)
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if isSignedIn() && resource.data.uid is string;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'handle', 'avatarColor', 'bio',
+          'avatarBody', 'avatarHat', 'avatarBack', 'avatarPrimary', 'avatarAccent', 'avatarSkin',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Published 3D Games & PlayDrop Instant Cloud Drops (Public, Unlisted, Private)
+    match /published_games/{gameId} {
+      allow get: if isValidId(gameId)
+        && (
+          resource.data.visibility == 'public'
+          || resource.data.visibility == 'unlisted'
+          || (isSignedIn() && resource.data.authorUid == request.auth.uid)
+        );
+      allow list: if resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidPublishedGame(incoming())
+        && incoming().id == gameId
+        && incoming().authorUid == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().commentsCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(gameId)
+        && isValidPublishedGame(incoming())
+        && isImmutableGameFieldsUnchanged()
+        && (
+          // Action 1: Owner edits game details, source, or PlayDrop visibility
+          (
+            existing().authorUid == request.auth.uid
+            && incoming().updatedAt == request.time
+            && incoming().likesCount == existing().likesCount
+            && incoming().commentsCount == existing().commentsCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'visibility', 'title', 'tagline', 'lighting', 'heroName', 'heroSpec', 'worldSpec',
+              'collectible', 'signatureMechanic', 'controlsSummary', 'objective',
+              'accentColor', 'secondaryColor', 'source', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Atomic Like Increment
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
+            && incoming().likesCount == existing().likesCount + 1
+            && !exists(/databases/$(database)/documents/published_games/$(gameId)/likes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/published_games/$(gameId)/likes/$(request.auth.uid))
+          )
+          ||
+          // Action 3: Atomic Like Decrement
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount'])
+            && incoming().likesCount == existing().likesCount - 1
+            && exists(/databases/$(database)/documents/published_games/$(gameId)/likes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/published_games/$(gameId)/likes/$(request.auth.uid))
+          )
+          ||
+          // Action 4: Comment Count Increment
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount'])
+            && incoming().commentsCount == existing().commentsCount + 1
+          )
+          ||
+          // Action 5: Comment Count Decrement
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount'])
+            && incoming().commentsCount == existing().commentsCount - 1
+          )
+          ||
+          // Action 6: Play Count / Remix Count / High Score Leaderboard Update
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['playsCount', 'remixesCount', 'highScore', 'highScoreHolder'])
+            && incoming().playsCount >= existing().playsCount
+            && incoming().playsCount <= existing().playsCount + 1
+            && incoming().remixesCount >= existing().remixesCount
+            && incoming().remixesCount <= existing().remixesCount + 1
+            && incoming().highScore >= existing().highScore
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(gameId)
+        && existing().authorUid == request.auth.uid;
+
+      match /likes/{likeUserId} {
+        allow get: if isValidId(gameId) && isValidId(likeUserId);
+        allow list: if resource.data.gameId == gameId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(gameId)
+          && isValidId(likeUserId)
+          && likeUserId == request.auth.uid
+          && isValidGameLike(incoming())
+          && incoming().gameId == gameId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/published_games/$(gameId))
+          && getAfter(/databases/$(database)/documents/published_games/$(gameId)).data.likesCount
+             == get(/databases/$(database)/documents/published_games/$(gameId)).data.likesCount + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(gameId)
+          && isValidId(likeUserId)
+          && likeUserId == request.auth.uid
+          && existing().userId == request.auth.uid
+          && exists(/databases/$(database)/documents/published_games/$(gameId))
+          && getAfter(/databases/$(database)/documents/published_games/$(gameId)).data.likesCount
+             == get(/databases/$(database)/documents/published_games/$(gameId)).data.likesCount - 1;
+      }
+
+      match /comments/{commentId} {
+        allow get: if isValidId(gameId) && isValidId(commentId);
+        allow list: if resource.data.gameId == gameId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(gameId)
+          && isValidId(commentId)
+          && isValidGameComment(incoming())
+          && incoming().id == commentId
+          && incoming().gameId == gameId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/published_games/$(gameId))
+          && getAfter(/databases/$(database)/documents/published_games/$(gameId)).data.commentsCount
+             == get(/databases/$(database)/documents/published_games/$(gameId)).data.commentsCount + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(gameId)
+          && isValidId(commentId)
+          && existing().authorUid == request.auth.uid
+          && exists(/databases/$(database)/documents/published_games/$(gameId))
+          && getAfter(/databases/$(database)/documents/published_games/$(gameId)).data.commentsCount
+             == get(/databases/$(database)/documents/published_games/$(gameId)).data.commentsCount - 1;
+      }
+    }
+
+    // Habbo-Style 3D Social Lounge Rooms
+    match /social_rooms/{roomId} {
+      allow get: if isValidId(roomId) && resource.data.visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidSocialRoom(incoming())
+        && incoming().id == roomId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidSocialRoom(incoming())
+        && incoming().id == existing().id
+        && incoming().visibility == existing().visibility
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().ownerUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'theme', 'featuredGameId', 'featuredGameTitle', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(roomId)
+        && existing().ownerUid == request.auth.uid;
+
+      // Live 3D Character Presence & Coordinates
+      match /occupants/{userId} {
+        allow get: if isValidId(roomId) && isValidId(userId);
+        allow list: if resource.data.roomId == roomId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidRoomOccupant(incoming())
+          && incoming().roomId == roomId
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/social_rooms/$(roomId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidRoomOccupant(incoming())
+          && incoming().uid == existing().uid
+          && incoming().roomId == existing().roomId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'handle', 'motto',
+            'avatarBody', 'avatarHat', 'avatarBack', 'avatarPrimary', 'avatarAccent', 'avatarSkin',
+            'x', 'z', 'rotationY', 'emote', 'lastBubble', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(userId)
+          && userId == request.auth.uid;
+      }
+
+      // Live Room Chat Messages
+      match /messages/{messageId} {
+        allow get: if isValidId(roomId) && isValidId(messageId);
+        allow list: if resource.data.roomId == roomId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(messageId)
+          && isValidRoomMessage(incoming())
+          && incoming().id == messageId
+          && incoming().roomId == roomId
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/social_rooms/$(roomId));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(messageId)
+          && existing().authorUid == request.auth.uid;
+      }
+    }
+
+    // Direct Player-to-Player Room & Game Invitations (Terminal State Locking)
+    match /invites/{inviteId} {
+      allow get: if isSignedIn()
+        && isValidId(inviteId)
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidSocialInvite(incoming())
+        && incoming().id == inviteId
+        && incoming().fromUid == request.auth.uid
+        && incoming().toUid != request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidSocialInvite(incoming())
+        && existing().status == 'pending'
+        && existing().toUid == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().fromUid == existing().fromUid
+        && incoming().fromName == existing().fromName
+        && incoming().fromHandle == existing().fromHandle
+        && incoming().toUid == existing().toUid
+        && incoming().roomId == existing().roomId
+        && incoming().roomName == existing().roomName
+        && incoming().gameId == existing().gameId
+        && incoming().gameTitle == existing().gameTitle
+        && incoming().createdAt == existing().createdAt
+        && (incoming().status == 'accepted' || incoming().status == 'declined')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(inviteId)
+        && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+    }
+  }
+}
