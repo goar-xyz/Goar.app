@@ -18,9 +18,9 @@ export type PlayMode = "attract" | "playing" | "gameover";
 
 export type CameraMode = "follow" | "wide" | "cinematic";
 
-export type ExportTarget = "playdrop" | "dual" | "gamesnacks" | "playgama" | "standalone";
+export type ExportTarget = "player-one-sdk" | "standalone";
 
-export type PlatformProvider = "gamesnacks" | "playgama" | "sandbox";
+export type PlatformProvider = "player-one" | "sandbox";
 
 export type AvatarBodyId = "runner" | "knight" | "street" | "mecha" | "void";
 export type AvatarHatId = "none" | "visor" | "crown" | "headphones" | "crest" | "halo";
@@ -44,6 +44,8 @@ export interface StudioRuleBlocks {
   turboSpeed: boolean;
 }
 
+export type WeatherMode = "clear" | "rain" | "mist" | "fireflies";
+
 export interface StudioTuningState {
   timeScale: number;        // 0.5 .. 2.0
   fov: number;              // 48 .. 82
@@ -51,6 +53,8 @@ export interface StudioTuningState {
   fogMultiplier: number;    // 0.2 .. 2.2
   bloomStrength: number;    // 0 .. 1.15
   lightingOverride: LightingPresetId | null;
+  weatherOverride: WeatherMode | null;
+  dayCycleSpeed: number;    // 0 = static, 0.35 = slow, 1.0 = live, 2.5 = timelapse
   rules: StudioRuleBlocks;
 }
 
@@ -61,6 +65,8 @@ export const DEFAULT_STUDIO_TUNING: StudioTuningState = {
   fogMultiplier: 1.0,
   bloomStrength: 0.34,
   lightingOverride: null,
+  weatherOverride: null,
+  dayCycleSpeed: 0,
   rules: {
     comboShield: false,
     slowMoImpact: true,
@@ -135,6 +141,15 @@ export type DecalFrameId =
   | "arcade-crest"
   | "neon-ring";
 
+export interface GameArtDirection {
+  summary: string;
+  materialNotes: string;
+  iconPrompt: string;
+  bannerPrompt: string;
+  modelUsed?: string;
+  adkPipeline?: string;
+}
+
 export interface GameDecalConfig {
   symbol: DecalSymbolId;
   pattern: DecalPatternId;
@@ -146,6 +161,10 @@ export interface GameDecalConfig {
   showFloorDecal: boolean;
   showHoloBanners: boolean;
   showHeroLivery?: boolean;
+  artworkIconUrl?: string;
+  artworkBannerUrl?: string;
+  artStyleNotes?: string;
+  artModel?: string;
 }
 
 export interface Game3DBlueprint {
@@ -165,6 +184,7 @@ export interface Game3DBlueprint {
   accentColor: string;
   secondaryColor: string;
   decal?: GameDecalConfig;
+  artDirection?: GameArtDirection;
 }
 
 export interface GameRecord {
@@ -317,6 +337,274 @@ export interface WaveDirectorBehavior {
   reset(): void;
 }
 
+export type TerrainStyleId = "island" | "jungle-trail" | "coastal-bay" | "skate-plaza";
+
+export interface TerrainFieldHandle {
+  group: THREE.Group;
+  terrainMesh: THREE.Mesh;
+  waterMesh: THREE.Mesh | null;
+  waterLevel: number;
+  size: number;
+  heightAt(x: number, z: number): number;
+  update(dt: number, elapsed: number): void;
+}
+
+export interface AtmosphereControllerHandle {
+  getTimeOfDay(): number;
+  setTimeOfDay(hours0to24: number): void;
+  getWeather(): WeatherMode;
+  setWeather(mode: WeatherMode): void;
+  setCycleSpeed(speed: number): void;
+  update(dt: number, focusPos?: THREE.Vector3): void;
+  dispose(): void;
+}
+
+export type RoadStyleId = "highway" | "coastal-boulevard" | "railway";
+
+export interface ProceduralRoadHandle {
+  group: THREE.Group;
+  width: number;
+  length: number;
+  curveX(z: number): number;
+  elevationY(z: number): number;
+  tangentAngle(z: number): number;
+  update(scrollZ: number): void;
+}
+
+export interface TacticalBoxCollider {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  height: number;
+}
+
+export interface TacticalYardHandle {
+  group: THREE.Group;
+  boundsRadius: number;
+  colliders: TacticalBoxCollider[];
+  spawnPoints: Array<{ x: number; z: number }>;
+  resolveCollision(x: number, z: number, radius?: number): { x: number; z: number; hit: boolean };
+  hasLineOfSight(ax: number, az: number, bx: number, bz: number): boolean;
+}
+
+export interface WorldCraftKit {
+  createTerrainField(opts?: {
+    size?: number;
+    segments?: number;
+    maxHeight?: number;
+    waterLevel?: number;
+    seed?: number;
+    style?: TerrainStyleId;
+    includeWater?: boolean;
+    waterHex?: string | number;
+  }): TerrainFieldHandle;
+  createAtmosphereController(opts?: {
+    keyLight?: THREE.DirectionalLight;
+    hemiLight?: THREE.HemisphereLight;
+    rimLight?: THREE.DirectionalLight;
+    initialTimeOfDay?: number;
+    cycleSpeed?: number;
+    weather?: WeatherMode;
+    particleCount?: number;
+  }): AtmosphereControllerHandle;
+  createProceduralRoad(opts?: {
+    style?: RoadStyleId;
+    width?: number;
+    length?: number;
+    segments?: number;
+    curveAmplitude?: number;
+    accentHex?: string | number;
+    includeLamps?: boolean;
+  }): ProceduralRoadHandle;
+  createTacticalYard(opts?: {
+    size?: number;
+    containerCount?: number;
+    accentHex?: string | number;
+    seed?: number;
+  }): TacticalYardHandle;
+}
+
+export interface ExplorerControllerBehavior {
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  yaw: number;
+  speed: number;
+  grounded: boolean;
+  bobPhase: number;
+  step(
+    dt: number,
+    input: {
+      forward: number;
+      strafe: number;
+      sprint: boolean;
+      jumpPressed: boolean;
+    },
+    heightAt: (x: number, z: number) => number
+  ): {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    speed: number;
+    grounded: boolean;
+    bobOffset: number;
+    jumped: boolean;
+  };
+  reset(x?: number, z?: number, yaw?: number): void;
+}
+
+export interface SkateControllerBehavior {
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  heading: number;
+  speed: number;
+  grounded: boolean;
+  grinding: boolean;
+  airTime: number;
+  flipAngle: number;
+  spinAngle: number;
+  trickCount: number;
+  step(
+    dt: number,
+    input: {
+      steer: number;
+      pump: number;
+      olliePressed: boolean;
+      trickHeld: boolean;
+    },
+    groundY: number,
+    onRail?: boolean
+  ): {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    speed: number;
+    grounded: boolean;
+    grinding: boolean;
+    flipAngle: number;
+    spinAngle: number;
+    ollied: boolean;
+    landedScore: number;
+    trickLabel: string | null;
+  };
+  launch(boostVy: number, boostSpeed?: number): void;
+  reset(x?: number, z?: number, heading?: number): void;
+}
+
+export interface FpsControllerBehavior {
+  x: number;
+  y: number;
+  z: number;
+  vy: number;
+  yaw: number;
+  pitch: number;
+  speed: number;
+  grounded: boolean;
+  ammo: number;
+  maxAmmo: number;
+  reloading: boolean;
+  reloadTimer: number;
+  fireCooldown: number;
+  recoil: number;
+  bobPhase: number;
+  step(
+    dt: number,
+    input: {
+      forward: number;
+      turn: number;
+      sprint: boolean;
+      fire: boolean;
+      reloadPressed: boolean;
+      aimX?: number;
+      aimY?: number;
+    },
+    groundY: number
+  ): {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    speed: number;
+    fired: boolean;
+    reloaded: boolean;
+    recoil: number;
+    bobOffset: number;
+    ammo: number;
+  };
+  reset(x?: number, z?: number, yaw?: number): void;
+}
+
+export interface VehicleControllerBehavior {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speed: number;
+  steerAngle: number;
+  driftFactor: number;
+  boostEnergy: number;
+  boosting: boolean;
+  step(
+    dt: number,
+    input: {
+      throttle: number;
+      steer: number;
+      drift: boolean;
+      boost: boolean;
+    },
+    groundY?: number
+  ): {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    speed: number;
+    steerAngle: number;
+    driftFactor: number;
+    bodyRoll: number;
+    bodyPitch: number;
+    boosting: boolean;
+    boostEnergy: number;
+  };
+  reset(x?: number, z?: number, heading?: number): void;
+}
+
+export interface BoatControllerBehavior {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+  speed: number;
+  rudder: number;
+  step(
+    dt: number,
+    elapsed: number,
+    input: {
+      throttle: number;
+      steer: number;
+      boost: boolean;
+    },
+    waterLevel?: number
+  ): {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    speed: number;
+    pitch: number;
+    roll: number;
+    wakeStrength: number;
+  };
+  reset(x?: number, z?: number, heading?: number): void;
+}
+
 export interface StudioBehaviors {
   createPlatformerBody(opts?: {
     gravity?: number;
@@ -348,6 +636,48 @@ export interface StudioBehaviors {
     waveDuration?: number;
     bossEvery?: number;
   }): WaveDirectorBehavior;
+  createExplorerController(opts?: {
+    walkSpeed?: number;
+    sprintSpeed?: number;
+    turnSpeed?: number;
+    jumpSpeed?: number;
+    gravity?: number;
+    boundsRadius?: number;
+    minHeight?: number;
+  }): ExplorerControllerBehavior;
+  createSkateController(opts?: {
+    maxSpeed?: number;
+    pumpAccel?: number;
+    turnRate?: number;
+    ollieSpeed?: number;
+    gravity?: number;
+    boundsRadius?: number;
+  }): SkateControllerBehavior;
+  createFpsController(opts?: {
+    walkSpeed?: number;
+    sprintSpeed?: number;
+    turnSpeed?: number;
+    fireInterval?: number;
+    maxAmmo?: number;
+    reloadTime?: number;
+    boundsRadius?: number;
+  }): FpsControllerBehavior;
+  createVehicleController(opts?: {
+    maxSpeed?: number;
+    boostSpeed?: number;
+    accel?: number;
+    brake?: number;
+    turnRate?: number;
+    boundsX?: number;
+    boundsZ?: number;
+  }): VehicleControllerBehavior;
+  createBoatController(opts?: {
+    maxSpeed?: number;
+    boostSpeed?: number;
+    accel?: number;
+    turnRate?: number;
+    boundsRadius?: number;
+  }): BoatControllerBehavior;
   createWorldTasteRig(opts?: {
     radius?: number;
     accentHex?: string;
@@ -391,7 +721,22 @@ export interface StudioKit {
     createTemplePillar(stoneHex?: string | number, accentHex?: string | number): THREE.Group;
     createEnergyGate(accentHex?: string | number): THREE.Group;
     createCollectibleShard(hex?: string | number): THREE.Group;
+    createPalmTree(frondHex?: string | number, trunkHex?: string | number): THREE.Group;
+    createLighthouse(wallHex?: string | number, accentHex?: string | number): THREE.Group;
+    createCoastalCabin(woodHex?: string | number, roofHex?: string | number): THREE.Group;
+    createWaterfall(width?: number, height?: number, waterHex?: string | number): THREE.Group;
+    createSkateRamp(width?: number, height?: number, accentHex?: string | number): THREE.Group;
+    createGrindRail(length?: number, height?: number, accentHex?: string | number): THREE.Group;
+    createSkateboardRider(primaryHex?: string | number, accentHex?: string | number): THREE.Group;
+    createSportsCar(primaryHex?: string | number, accentHex?: string | number): THREE.Group;
+    createMotorboat(hullHex?: string | number, accentHex?: string | number): THREE.Group;
+    createSteamTrain(bodyHex?: string | number, accentHex?: string | number): THREE.Group;
+    createShippingContainer(colorHex?: string | number): THREE.Group;
+    createTacticalTrooper(armorHex?: string | number, visorHex?: string | number): THREE.Group;
+    createFpsWeaponRig(bodyHex?: string | number, accentHex?: string | number): THREE.Group;
+    createArtDecoTower(wallHex?: string | number, neonHex?: string | number): THREE.Group;
   };
+  worldCraft: WorldCraftKit;
   behaviors: StudioBehaviors;
   createContactShadow(radius?: number): THREE.Mesh;
   hitStop(seconds?: number): void;

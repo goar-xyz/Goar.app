@@ -5,6 +5,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { createStudioKit, type StudioLightingRefs } from "./studioKit";
+import { createWorldCraftKit } from "./worldCraft";
 import { getLightingPreset } from "./lightingPresets";
 import { createSkyDomeMesh } from "./proceduralTextures";
 import { platformSdk } from "./platformSdk";
@@ -16,6 +17,7 @@ import {
 } from "./decalSystem";
 import {
   DEFAULT_STUDIO_TUNING,
+  type AtmosphereControllerHandle,
   type CameraMode,
   type Game3DBlueprint,
   type GameContext3D,
@@ -99,6 +101,7 @@ export class ThreeGameHost {
   private hitStopRemaining = 0;
   private usedContinueThisRun = false;
   private lightingRefs: StudioLightingRefs | null = null;
+  private hostAtmosphere: AtmosphereControllerHandle | null = null;
   private tuning: StudioTuningState = {
     ...DEFAULT_STUDIO_TUNING,
     rules: { ...DEFAULT_STUDIO_TUNING.rules },
@@ -107,6 +110,10 @@ export class ThreeGameHost {
   private lastRawScore = 0;
   private frameId = 0;
   private lastTime = 0;
+  // StarKnightt perf.js Adaptive Frame-Time Governor (hardware GPU interleaved quality ladder)
+  private frameTimeEmaMs = 16.6;
+  private perfSampleCount = 0;
+  private qualityTier = 0; // 0 = full DPR, 1 = 0.85x DPR, 2 = 0.7x DPR
   private resizeObserver: ResizeObserver | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -176,8 +183,9 @@ export class ThreeGameHost {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 700);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.06, 700);
     this.camera.position.set(0, 8, 16);
+    this.scene.add(this.camera);
 
     // Mandatory studio environment reflection via RoomEnvironment on every device
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -500,13 +508,34 @@ export class ThreeGameHost {
       }
     });
 
+    while (this.camera.children.length > 0) {
+      const child = this.camera.children[0];
+      child.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        if (mesh.material) {
+          if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
+          else mesh.material.dispose();
+        }
+      });
+      this.camera.remove(child);
+    }
+    this.camera.position.set(0, 8, 16);
+    this.camera.rotation.set(0, 0, 0);
+    this.camera.quaternion.identity();
+
     while (this.scene.children.length > 0) {
       this.scene.remove(this.scene.children[0]);
     }
+    this.scene.add(this.camera);
     for (const tex of this.trackedTextures) {
       tex.dispose();
     }
     this.trackedTextures = [];
+    if (this.hostAtmosphere) {
+      this.hostAtmosphere.dispose();
+      this.hostAtmosphere = null;
+    }
     this.decalRig = null;
     this.lightingRefs = null;
     this.scene.fog = null;
@@ -560,7 +589,8 @@ export class ThreeGameHost {
   ): { ok: true; meshCount: number } | { ok: false; error: string } {
     const testScene = new THREE.Scene();
     testScene.environment = this.envTexture;
-    const testCam = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 700);
+    const testCam = new THREE.PerspectiveCamera(60, 16 / 9, 0.06, 700);
+    testScene.add(testCam);
     const tempTextures: THREE.Texture[] = [];
 
     try {
@@ -638,17 +668,46 @@ export class ThreeGameHost {
       }
 
       let meshCount = 0;
+      let lightCount = 0;
+      let invalidTransform = false;
       testScene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh || (obj as THREE.InstancedMesh).isInstancedMesh) {
           meshCount++;
+          if (
+            !Number.isFinite(obj.position.x) ||
+            !Number.isFinite(obj.position.y) ||
+            !Number.isFinite(obj.position.z)
+          ) {
+            invalidTransform = true;
+          }
+        }
+        if ((obj as THREE.Light).isLight) {
+          lightCount++;
         }
       });
 
+      const badCamera =
+        !Number.isFinite(testCam.position.x) ||
+        !Number.isFinite(testCam.position.y) ||
+        !Number.isFinite(testCam.position.z);
+
       instance.dispose?.();
-      if (meshCount < 3) {
+      if (badCamera || invalidTransform) {
         return {
           ok: false,
-          error: `Scene built only ${meshCount} 3D meshes; expected rich multi-part 3D geometry`,
+          error: "World-Taste audit failed: NaN or non-finite 3D camera/mesh position detected during simulation",
+        };
+      }
+      if (meshCount < 5) {
+        return {
+          ok: false,
+          error: `World-Taste audit failed: scene built only ${meshCount} 3D meshes; expected rich multi-part 3D geometry & environment`,
+        };
+      }
+      if (lightCount < 1) {
+        return {
+          ok: false,
+          error: "World-Taste audit failed: no lights found in scene (call ctx.studio.setupLighting)",
         };
       }
 
@@ -840,6 +899,30 @@ export class ThreeGameHost {
           this.lightingRefs.baseFogDensity * THREE.MathUtils.clamp(next.fogMultiplier, 0.15, 2.5);
       }
     }
+
+    // Live StarKnightt World-Craft Weather & Autonomous Day/Night Cycle Overlay
+    const needsHostAtmo = next.weatherOverride !== null || next.dayCycleSpeed > 0;
+    if (needsHostAtmo) {
+      if (!this.hostAtmosphere) {
+        const wc = createWorldCraftKit({
+          scene: this.scene,
+          camera: this.camera,
+          isSoftwareGl: this.isSoftwareGl,
+          getLightingRefs: () => this.lightingRefs,
+        });
+        this.hostAtmosphere = wc.createAtmosphereController({
+          initialTimeOfDay: 16.2,
+          cycleSpeed: next.dayCycleSpeed,
+          weather: next.weatherOverride ?? "clear",
+        });
+      } else {
+        this.hostAtmosphere.setWeather(next.weatherOverride ?? "clear");
+        this.hostAtmosphere.setCycleSpeed(next.dayCycleSpeed);
+      }
+    } else if (this.hostAtmosphere) {
+      this.hostAtmosphere.dispose();
+      this.hostAtmosphere = null;
+    }
   }
 
   /**
@@ -1004,6 +1087,16 @@ export class ThreeGameHost {
     // Animate 3D arena decals & holographic stadium banners at 60fps
     update3DWorldDecalRig(this.decalRig, now * 0.001);
 
+    // Update live StarKnightt Weather & Day/Night Cycle overlay if active
+    if (this.hostAtmosphere && !this.paused) {
+      this.hostAtmosphere.update(dt);
+    }
+
+    // Keep sky dome centered on camera so endless highway/train/exploration worlds never outrun the sky
+    if (this.lightingRefs?.skyDome) {
+      this.lightingRefs.skyDome.position.copy(this.camera.position);
+    }
+
     // Clear edge-triggered input flags after each simulation step
     this.input.actionPressed = false;
     this.input.specialPressed = false;
@@ -1012,6 +1105,30 @@ export class ThreeGameHost {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
+    }
+
+    // StarKnightt perf.js Adaptive Frame-Time Governor: lock silky 60fps across mobile & desktop
+    if (!this.isSoftwareGl && !this.paused && rawDt > 0 && rawDt < 0.25) {
+      this.frameTimeEmaMs = this.frameTimeEmaMs * 0.92 + rawDt * 1000 * 0.08;
+      this.perfSampleCount++;
+      if (this.perfSampleCount >= 45) {
+        this.perfSampleCount = 0;
+        const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
+        const tiers = [baseDpr, Math.max(1, baseDpr * 0.8), Math.max(0.85, baseDpr * 0.65)];
+        let nextTier = this.qualityTier;
+        if (this.frameTimeEmaMs > 23.5 && this.qualityTier < 2) {
+          nextTier = this.qualityTier + 1;
+        } else if (this.frameTimeEmaMs < 15.2 && this.qualityTier > 0) {
+          nextTier = this.qualityTier - 1;
+        }
+        if (nextTier !== this.qualityTier) {
+          this.qualityTier = nextTier;
+          this.renderer.setPixelRatio(tiers[nextTier]);
+          if (this.composer) {
+            this.composer.setPixelRatio(tiers[nextTier]);
+          }
+        }
+      }
     }
 
     if (!this.firstFrameRendered && this.activeGame) {

@@ -51,7 +51,7 @@ interface BottomDockProps {
   onRestoreVersion: (snapshot: GameVersionSnapshot) => void;
 }
 
-const PLAYDROP_QUICK_CHIPS = [
+const STUDIO_QUICK_CHIPS = [
   "Add a crimson boss wave with shockwaves",
   "Double collectible shards & boost speed",
   "Add low-gravity double-jump & dash",
@@ -223,27 +223,27 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             </span>
           </div>
 
-          {/* Icon & 3D Game Decal Studio Button */}
+          {/* Art & Decal Studio Button */}
           <div className="flex flex-col items-center gap-1">
             <button
               type="button"
               onClick={() => onSelectTab("decal")}
-              title="Design App Icon & 3D World Decals"
+              title="Art Studio & 3D World Decals"
               className="w-12 h-12 rounded-full border border-white/15 bg-[#111117]/95 hover:border-red-500/50 text-zinc-200 hover:text-white inline-flex items-center justify-center shadow-xl transition-all active:scale-95 cursor-pointer"
             >
               <Shield className="w-5 h-5 text-red-400" />
             </button>
             <span className="text-[11px] font-semibold text-zinc-200 drop-shadow">
-              Decal
+              Art
             </span>
           </div>
 
-          {/* Share / PlayDrop Link Button */}
+          {/* Share Link Button */}
           <div className="flex flex-col items-center gap-1">
             <button
               type="button"
               onClick={handleShareClick}
-              title="Copy PlayDrop Link"
+              title="Copy Share Link"
               className="w-12 h-12 rounded-full border border-white/15 bg-[#111117]/95 hover:border-red-500/50 text-zinc-200 hover:text-white inline-flex items-center justify-center shadow-xl transition-all active:scale-95 cursor-pointer"
             >
               {justShared ? (
@@ -259,7 +259,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         </aside>
       )}
 
-      {/* 2. PlayDrop Conversational AI Studio & Version Snapshots Sheet */}
+      {/* 2. Studio Conversational AI Remix & Version Snapshots Sheet */}
       {activeDrawer === "none" && (tweakOpen || isTweaking || tweakError) && (
         <div className="fixed inset-x-0 bottom-[88px] z-40 flex justify-center px-4 pointer-events-none">
           <div
@@ -269,7 +269,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold uppercase tracking-wider text-red-400">
-                  PlayDrop AI Live Remix
+                  Studio Live AI Remix
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -325,7 +325,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             )}
 
             <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-              {PLAYDROP_QUICK_CHIPS.map((chip) => (
+              {STUDIO_QUICK_CHIPS.map((chip) => (
                 <button
                   key={chip}
                   type="button"

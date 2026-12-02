@@ -285,10 +285,10 @@ export function createSkyDomeMesh(
       uBottom: { value: new THREE.Color(bottomHex) },
     },
     vertexShader: `
-      varying vec3 vWorldPos;
+      varying vec3 vLocalPos;
       void main() {
+        vLocalPos = position;
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -296,9 +296,9 @@ export function createSkyDomeMesh(
       uniform vec3 uTop;
       uniform vec3 uHorizon;
       uniform vec3 uBottom;
-      varying vec3 vWorldPos;
+      varying vec3 vLocalPos;
       void main() {
-        float h = normalize(vWorldPos).y;
+        float h = normalize(vLocalPos).y;
         vec3 col = h >= 0.0
           ? mix(uHorizon, uTop, pow(clamp(h, 0.0, 1.0), 0.55))
           : mix(uHorizon, uBottom, pow(clamp(-h, 0.0, 1.0), 0.7));

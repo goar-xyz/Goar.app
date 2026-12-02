@@ -12,7 +12,7 @@ async function startServer(): Promise<void> {
   const app = express();
   app.set("trust proxy", 2);
   app.use(cors());
-  app.use(express.json({ limit: "2mb" }));
+  app.use(express.json({ limit: "12mb" }));
 
   app.get("/api/health", (_req, res) => {
     res.json({

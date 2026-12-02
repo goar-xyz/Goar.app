@@ -12,12 +12,16 @@ import { LIGHTING_PRESET_LIST } from "../engine3d/lightingPresets";
 import { synthesizeBrandFromPrompt } from "../engine3d/decalSystem";
 import { GameIconBadge } from "./GameIconBadge";
 
+import type { NanoBananaQuality } from "../studio/forgeClient";
+
 export interface ForgeFormValues {
   genre: GameGenre3D;
   concept: string;
   lighting: LightingPresetId;
   creator: string;
   mechanic: string;
+  enableNanoBanana?: boolean;
+  artQuality?: NanoBananaQuality;
 }
 
 export interface BuildProgressState {
@@ -36,56 +40,109 @@ interface ForgeDrawerProps {
   onCancelBuild: () => void;
 }
 
-const QUICK_PROMPTS: Array<{ label: string; genre: GameGenre3D; prompt: string }> = [
+const QUICK_PROMPTS: Array<{
+  label: string;
+  genre: GameGenre3D;
+  lighting?: LightingPresetId;
+  prompt: string;
+}> = [
   {
-    label: "Make a 3D Snake",
-    genre: "dodger",
-    prompt: "Make a snake in a dark obsidian neon arena collecting glowing crimson energy cores with tail boost",
-  },
-  {
-    label: "Crimson Drift Racer",
-    genre: "racer",
-    prompt: "Midnight turbo street racer weaving through red laser gates and highway traffic at 300 km/h",
-  },
-  {
-    label: "Mecha Boss Arena",
-    genre: "arena",
-    prompt: "Armored crimson mech battling waves of security drones with shockwave dash and plasma cannon",
-  },
-  {
-    label: "Void Starfighter",
+    label: "Tactical FPS",
     genre: "shooter",
-    prompt: "Deep space interceptor blasting asteroid swarms and dreadnought turrets with twin red lasers",
+    lighting: "alpine-twilight",
+    prompt:
+      "First-person tactical shooter set in a floodlit Sector 7 shipping container yard with 3D rifle viewmodel, recoil, reload, cover sightlines, and flanking armored troopers",
+  },
+  {
+    label: "Midnight Highway",
+    genre: "racer",
+    lighting: "deep-orbital",
+    prompt:
+      "Endless cinematic midnight highway driving game with curved asphalt road, glowing streetlamps, sports car headlight beams slicing fog, oncoming traffic, near-miss drifts, and rain squalls",
+  },
+  {
+    label: "Coastal City Drive",
+    genre: "racer",
+    lighting: "golden-dusk",
+    prompt:
+      "Golden-hour Miami beachfront open-world driving sandbox with neon Art Deco hotel towers, palm boulevard, drift sports coupe, sunrise sky cycle, and ocean shoreline",
+  },
+  {
+    label: "Bay Motorboat",
+    genre: "racer",
+    lighting: "golden-dusk",
+    prompt:
+      "Late-summer seaside bay motorboat ride carving shimmering waves past fishing cabins, wooden piers, palm islets, and a rotating island lighthouse into golden dusk",
+  },
+  {
+    label: "Steam Train Ride",
+    genre: "dodger",
+    lighting: "golden-dusk",
+    prompt:
+      "Endless cinematic European steam train ride through rolling countryside hills, pine forests, stone tunnels, and glowing dusk villages with throttle control and steam whistle boost",
+  },
+  {
+    label: "Tropical Island",
+    genre: "platformer",
+    lighting: "emerald-ruins",
+    prompt:
+      "Procedural open-world tropical island expedition with live day/night sky cycle, rain squalls, palm groves, cascading waterfall cove, fishing cabins, and a rotating summit lighthouse",
+  },
+  {
+    label: "Jungle Trail FP",
+    genre: "maze",
+    lighting: "emerald-ruins",
+    prompt:
+      "Procedural first-person jungle trail winding through towering emerald palms, glowing dusk fireflies, cascading waterfalls, and ancient stone shrine ruins",
+  },
+  {
+    label: "Sunset Skate Park",
+    genre: "platformer",
+    lighting: "golden-dusk",
+    prompt:
+      "Golden-hour oceanfront 3D skate park with concrete quarter-pipes, brushed steel grind rails, palms, ollie kickflip combos, and floating sunset trick rings",
   },
 ];
 
 const MECHANIC_SUGGESTIONS = [
-  "Crimson overdrive dash",
-  "Phase shield burst",
-  "Time-slow reflex mode",
-  "Magnetic core pull",
-  "Twin plasma nova",
+  "First-person tactical reload & recoil burst",
+  "Power-slide drift nitro & near-miss multiplier",
+  "Live weather shift (Rain Squall & Fireflies)",
+  "Mega ramp kickflip & steel rail grind combo",
+  "Autonomous Day/Night sky cycle",
 ];
 
 function inferGenreFromPrompt(prompt: string, fallback: GameGenre3D): GameGenre3D {
   const lower = prompt.toLowerCase();
-  if (lower.includes("race") || lower.includes("car") || lower.includes("drift") || lower.includes("drive")) {
-    return "racer";
-  }
-  if (lower.includes("shoot") || lower.includes("space") || lower.includes("laser") || lower.includes("alien")) {
+  if (
+    /\b(fps|first[- ]?person|ironhold|tactical|sniper|rifle|gun|shoot|space|laser|alien)\b/.test(
+      lower
+    )
+  ) {
     return "shooter";
   }
-  if (lower.includes("arena") || lower.includes("mech") || lower.includes("brawl") || lower.includes("zombie")) {
+  if (
+    /\b(nightdrive|highway|ocean drive|miami|car|drive|driving|boat|bay|motorboat|race|drift)\b/.test(
+      lower
+    )
+  ) {
+    return "racer";
+  }
+  if (/\b(train|golden line|locomotive|railway|snake|dodge|avoid)\b/.test(lower)) {
+    return "dodger";
+  }
+  if (/\b(arena|mech|brawl|zombie)\b/.test(lower)) {
     return "arena";
   }
-  if (lower.includes("jump") || lower.includes("run") || lower.includes("parkour") || lower.includes("platform")) {
+  if (
+    /\b(skate|island|lighthouse|jump|run|parkour|platform)\b/.test(lower)
+  ) {
     return "platformer";
   }
-  if (lower.includes("maze") || lower.includes("dungeon") || lower.includes("labyrinth") || lower.includes("puzzle")) {
+  if (
+    /\b(jungle|trail|maze|dungeon|labyrinth|puzzle)\b/.test(lower)
+  ) {
     return "maze";
-  }
-  if (lower.includes("snake") || lower.includes("dodge") || lower.includes("avoid")) {
-    return "dodger";
   }
   return fallback;
 }
@@ -103,6 +160,12 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
   const [lighting, setLighting] = useState<LightingPresetId>(initialValues.lighting);
   const [creator, setCreator] = useState(initialValues.creator);
   const [mechanic, setMechanic] = useState(initialValues.mechanic);
+  const [enableNanoBanana, setEnableNanoBanana] = useState(
+    initialValues.enableNanoBanana !== false
+  );
+  const [artQuality, setArtQuality] = useState<NanoBananaQuality>(
+    initialValues.artQuality || "fast"
+  );
   const [showOptions, setShowOptions] = useState(false);
 
   // Smooth animated percentage for the "AI Creating" circular progress modal (e.g., 19.7%)
@@ -114,6 +177,12 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
     setLighting(initialValues.lighting);
     setCreator(initialValues.creator);
     setMechanic(initialValues.mechanic);
+    if (typeof initialValues.enableNanoBanana === "boolean") {
+      setEnableNanoBanana(initialValues.enableNanoBanana);
+    }
+    if (initialValues.artQuality) {
+      setArtQuality(initialValues.artQuality);
+    }
   }, [initialValues]);
 
   useEffect(() => {
@@ -142,6 +211,27 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
     return () => window.clearInterval(timer);
   }, [progress.active, progress.stepIndex]);
 
+  const liveResolvedGenre = inferGenreFromPrompt(concept, genre);
+  const livePreviewBlueprint: Game3DBlueprint = React.useMemo(
+    () =>
+      buildFallbackBlueprint({
+        genre: liveResolvedGenre,
+        concept: concept.trim() || "Crimson Neon Snake",
+        lighting,
+        creator: creator || "Player One",
+        mechanic,
+      }),
+    [liveResolvedGenre, concept, lighting, creator, mechanic]
+  );
+  const livePreviewDecal = React.useMemo(
+    () =>
+      synthesizeBrandFromPrompt(
+        concept.trim() || GENRE_META[liveResolvedGenre].samplePrompt,
+        livePreviewBlueprint
+      ),
+    [concept, liveResolvedGenre, livePreviewBlueprint]
+  );
+
   if (!open) return null;
 
   const handleRandomize = () => {
@@ -167,6 +257,8 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
       lighting,
       creator: creator.trim() || "Player 1",
       mechanic: mechanic.trim(),
+      enableNanoBanana,
+      artQuality,
     });
   };
 
@@ -174,27 +266,6 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
   const radius = 56;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (Math.min(100, Math.max(0, percent)) / 100) * circumference;
-
-  const liveResolvedGenre = inferGenreFromPrompt(concept, genre);
-  const livePreviewBlueprint: Game3DBlueprint = React.useMemo(
-    () =>
-      buildFallbackBlueprint({
-        genre: liveResolvedGenre,
-        concept: concept.trim() || "Crimson Neon Snake",
-        lighting,
-        creator: creator || "Player One",
-        mechanic,
-      }),
-    [liveResolvedGenre, concept, lighting, creator, mechanic]
-  );
-  const livePreviewDecal = React.useMemo(
-    () =>
-      synthesizeBrandFromPrompt(
-        concept.trim() || GENRE_META[liveResolvedGenre].samplePrompt,
-        livePreviewBlueprint
-      ),
-    [concept, liveResolvedGenre, livePreviewBlueprint]
-  );
 
   return (
     <div
@@ -415,21 +486,30 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
             </div>
           </div>
 
-          {/* Quick 1-Tap Prompt Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto studio-scroll pb-1">
-            {QUICK_PROMPTS.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                onClick={() => {
-                  setGenre(item.genre);
-                  setConcept(item.prompt);
-                }}
-                className="px-3 py-1.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 hover:border-red-500/35 text-xs text-zinc-300 hover:text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              >
-                {item.label}
-              </button>
-            ))}
+          {/* Quick 1-Tap Procedural Build Method Starters */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
+                Procedural Engine Methods
+              </span>
+              <span className="text-[10px] text-red-400 font-semibold">Build From Scratch</span>
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto studio-scroll pb-1">
+              {QUICK_PROMPTS.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => {
+                    setGenre(item.genre);
+                    if (item.lighting) setLighting(item.lighting);
+                    setConcept(item.prompt);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 hover:border-red-500/35 text-xs text-zinc-200 hover:text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Expandable 3D Genre & Lighting Drawer (when user taps the bottom-left preset icon) */}
@@ -495,6 +575,50 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
                     );
                   })}
                 </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                    ADK Art Director &amp; Nano Banana Art
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEnableNanoBanana((v) => !v)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${
+                      enableNanoBanana
+                        ? "bg-red-600 text-white"
+                        : "bg-zinc-800 text-zinc-400"
+                    }`}
+                  >
+                    {enableNanoBanana ? "ON" : "OFF"}
+                  </button>
+                </div>
+                {enableNanoBanana && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setArtQuality("fast")}
+                      className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                        artQuality === "fast"
+                          ? "bg-red-500/20 border-red-500 text-white"
+                          : "bg-zinc-900 border-white/10 text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      Nano Banana Fast
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setArtQuality("hd")}
+                      className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                        artQuality === "hd"
+                          ? "bg-red-500/20 border-red-500 text-white"
+                          : "bg-zinc-900 border-white/10 text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      Nano Banana 2.1 HD
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

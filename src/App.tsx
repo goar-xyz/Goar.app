@@ -32,6 +32,7 @@ import {
   saveCustomGame,
 } from "./studio/gameLibrary";
 import {
+  requestAdkArtStudio,
   requestBlueprint,
   requestGameBuild,
   requestGameRepair,
@@ -200,6 +201,8 @@ export default function App() {
     lighting: "golden-dusk",
     creator: "Player One",
     mechanic: "",
+    enableNanoBanana: true,
+    artQuality: "fast",
   });
 
   const [buildProgress, setBuildProgress] = useState<BuildProgressState>({
@@ -824,9 +827,26 @@ export default function App() {
       setBuildProgress({
         active: true,
         stepIndex: 1,
-        statusText: `Synthesizing ${blueprint.title} 3D world & physics…`,
+        statusText:
+          values.enableNanoBanana !== false
+            ? `ADK Art Director + Nano Banana painting ${blueprint.title} & building 3D world…`
+            : `Synthesizing ${blueprint.title} 3D world & physics…`,
         error: null,
       });
+
+      const artStudioPromise =
+        values.enableNanoBanana !== false
+          ? requestAdkArtStudio(
+              {
+                concept: values.concept,
+                blueprint,
+                stylePrompt: values.concept,
+                quality: values.artQuality || "fast",
+                generateBanner: true,
+              },
+              ctl.signal
+            ).catch(() => null)
+          : Promise.resolve(null);
 
       let source = await requestGameBuild(
         { blueprint, referenceSource: refGame.source },
@@ -867,12 +887,24 @@ export default function App() {
       setBuildProgress({
         active: true,
         stepIndex: 3,
-        statusText: "Stamping custom 3D livery, decals & mounting game…",
+        statusText: "Finalizing ADK livery, Nano Banana artwork & 3D decals…",
         error: null,
       });
 
-      const autoDecal = synthesizeBrandFromPrompt(values.concept, blueprint);
-      blueprint = { ...blueprint, decal: autoDecal };
+      const adkArtResult = await artStudioPromise;
+      if (ctl.signal.aborted) return;
+
+      const autoDecal = adkArtResult
+        ? adkArtResult.decal
+        : synthesizeBrandFromPrompt(values.concept, blueprint);
+
+      blueprint = {
+        ...blueprint,
+        accentColor: adkArtResult?.decal.primaryColor || blueprint.accentColor,
+        secondaryColor: adkArtResult?.decal.accentColor || blueprint.secondaryColor,
+        decal: autoDecal,
+        artDirection: adkArtResult?.artDirection,
+      };
       source = embedDecalInSource(source, autoDecal);
 
       const saved = await saveCustomGame({ blueprint, source });

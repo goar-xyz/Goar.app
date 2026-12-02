@@ -3,6 +3,7 @@ import { getLightingPreset } from "./lightingPresets";
 import { createTextureFactory, createSkyDomeMesh } from "./proceduralTextures";
 import { createPrefabFactory } from "./prefabs";
 import { createStudioBehaviors } from "./behaviors";
+import { createWorldCraftKit } from "./worldCraft";
 import { proceduralAudio } from "./proceduralAudio";
 import type { CameraMode, LightingPresetId, StudioKit } from "./types";
 
@@ -60,6 +61,13 @@ export function createStudioKit(opts: {
   const textures = createTextureFactory(maxAniso, trackTexture);
   const prefabs = createPrefabFactory(isSoftwareGl);
   const behaviors = createStudioBehaviors(scene);
+  let localLightingRefs: StudioLightingRefs | null = null;
+  const worldCraft = createWorldCraftKit({
+    scene,
+    camera,
+    isSoftwareGl,
+    getLightingRefs: () => localLightingRefs,
+  });
 
   // Pooled GPU InstancedMesh particle system (zero per-frame GC)
   const particleGeo = new THREE.OctahedronGeometry(0.16, 0);
@@ -145,13 +153,15 @@ export function createStudioKit(opts: {
       rimLight.position.set(...palette.rimPosition);
       scene.add(rimLight);
 
-      onLightingSetup?.({
+      const refs: StudioLightingRefs = {
         keyLight,
         hemiLight,
         rimLight,
         skyDome: sky,
         baseFogDensity: palette.fogDensity,
-      });
+      };
+      localLightingRefs = refs;
+      onLightingSetup?.(refs);
 
       return { keyLight, hemiLight, rimLight, palette };
     },
@@ -212,6 +222,7 @@ export function createStudioKit(opts: {
     },
 
     prefabs,
+    worldCraft,
     behaviors,
 
     createContactShadow(radius = 1.25) {
