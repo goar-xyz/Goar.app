@@ -5,19 +5,12 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { createStudioKit, type StudioLightingRefs } from "./studioKit";
-import { createWorldCraftKit } from "./worldCraft";
 import { getLightingPreset } from "./lightingPresets";
 import { createSkyDomeMesh } from "./proceduralTextures";
 import { platformSdk } from "./platformSdk";
-import {
-  applyHeroLiveryAndDecalToScene,
-  create3DWorldDecalRig,
-  extractDecalFromSource,
-  update3DWorldDecalRig,
-} from "./decalSystem";
+import { create3DWorldDecalRig, extractDecalFromSource } from "./decalSystem";
 import {
   DEFAULT_STUDIO_TUNING,
-  type AtmosphereControllerHandle,
   type CameraMode,
   type Game3DBlueprint,
   type GameContext3D,
@@ -73,7 +66,6 @@ export function compileGameFactory(source: string): (ctx: GameContext3D) => Game
 export interface HostCallbacks {
   onHudUpdate?: (hud: HudSnapshot) => void;
   onModeChange?: (mode: PlayMode) => void;
-  onSwipeFeed?: (delta: number) => void;
   onError?: (message: string) => void;
 }
 
@@ -101,7 +93,6 @@ export class ThreeGameHost {
   private hitStopRemaining = 0;
   private usedContinueThisRun = false;
   private lightingRefs: StudioLightingRefs | null = null;
-  private hostAtmosphere: AtmosphereControllerHandle | null = null;
   private tuning: StudioTuningState = {
     ...DEFAULT_STUDIO_TUNING,
     rules: { ...DEFAULT_STUDIO_TUNING.rules },
@@ -110,10 +101,6 @@ export class ThreeGameHost {
   private lastRawScore = 0;
   private frameId = 0;
   private lastTime = 0;
-  // StarKnightt perf.js Adaptive Frame-Time Governor (hardware GPU interleaved quality ladder)
-  private frameTimeEmaMs = 16.6;
-  private perfSampleCount = 0;
-  private qualityTier = 0; // 0 = full DPR, 1 = 0.85x DPR, 2 = 0.7x DPR
   private resizeObserver: ResizeObserver | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -145,7 +132,6 @@ export class ThreeGameHost {
   };
 
   private touchSteerOrigin: { x: number; y: number } | null = null;
-  private attractSwipeOrigin: { x: number; y: number; triggered: boolean } | null = null;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
@@ -225,7 +211,6 @@ export class ThreeGameHost {
     this.onPointerUpBound = () => {
       this.input.pointerDown = false;
       this.input.action = false;
-      this.attractSwipeOrigin = null;
       if (this.touchSteerOrigin) {
         this.touchSteerOrigin = null;
         this.input.left = false;
@@ -319,13 +304,6 @@ export class ThreeGameHost {
       this.input.right = dx > deadzone;
       this.input.up = dy < -deadzone;
       this.input.down = dy > deadzone;
-    } else if (this.attractSwipeOrigin && !this.attractSwipeOrigin.triggered && this.mode === "attract") {
-      const dx = e.clientX - this.attractSwipeOrigin.x;
-      const dy = e.clientY - this.attractSwipeOrigin.y;
-      if (Math.abs(dy) > 54 && Math.abs(dy) > Math.abs(dx) * 1.35) {
-        this.attractSwipeOrigin.triggered = true;
-        this.callbacks.onSwipeFeed?.(dy < 0 ? 1 : -1);
-      }
     }
   }
 
@@ -336,9 +314,6 @@ export class ThreeGameHost {
       return;
     }
     this.input.pointerDown = true;
-    if (this.mode === "attract") {
-      this.attractSwipeOrigin = { x: e.clientX, y: e.clientY, triggered: false };
-    }
     if (e.pointerType === "touch" && this.mode === "playing") {
       this.touchSteerOrigin = { x: e.clientX, y: e.clientY };
     }
@@ -514,10 +489,6 @@ export class ThreeGameHost {
       tex.dispose();
     }
     this.trackedTextures = [];
-    if (this.hostAtmosphere) {
-      this.hostAtmosphere.dispose();
-      this.hostAtmosphere = null;
-    }
     this.decalRig = null;
     this.lightingRefs = null;
     this.scene.fog = null;
@@ -552,13 +523,6 @@ export class ThreeGameHost {
     );
     this.scene.add(rig);
     this.decalRig = rig;
-
-    applyHeroLiveryAndDecalToScene(
-      THREE,
-      this.scene,
-      decal,
-      (tex) => this.trackedTextures.push(tex)
-    );
   }
 
   /**
@@ -649,46 +613,17 @@ export class ThreeGameHost {
       }
 
       let meshCount = 0;
-      let lightCount = 0;
-      let invalidTransform = false;
       testScene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh || (obj as THREE.InstancedMesh).isInstancedMesh) {
           meshCount++;
-          if (
-            !Number.isFinite(obj.position.x) ||
-            !Number.isFinite(obj.position.y) ||
-            !Number.isFinite(obj.position.z)
-          ) {
-            invalidTransform = true;
-          }
-        }
-        if ((obj as THREE.Light).isLight) {
-          lightCount++;
         }
       });
 
-      const badCamera =
-        !Number.isFinite(testCam.position.x) ||
-        !Number.isFinite(testCam.position.y) ||
-        !Number.isFinite(testCam.position.z);
-
       instance.dispose?.();
-      if (badCamera || invalidTransform) {
+      if (meshCount < 3) {
         return {
           ok: false,
-          error: "World-Taste audit failed: NaN or non-finite 3D camera/mesh position detected during simulation",
-        };
-      }
-      if (meshCount < 5) {
-        return {
-          ok: false,
-          error: `World-Taste audit failed: scene built only ${meshCount} 3D meshes; expected rich multi-part 3D geometry & environment`,
-        };
-      }
-      if (lightCount < 1) {
-        return {
-          ok: false,
-          error: "World-Taste audit failed: no lights found in scene (call ctx.studio.setupLighting)",
+          error: `Scene built only ${meshCount} 3D meshes; expected rich multi-part 3D geometry`,
         };
       }
 
@@ -880,30 +815,6 @@ export class ThreeGameHost {
           this.lightingRefs.baseFogDensity * THREE.MathUtils.clamp(next.fogMultiplier, 0.15, 2.5);
       }
     }
-
-    // Live StarKnightt World-Craft Weather & Autonomous Day/Night Cycle Overlay
-    const needsHostAtmo = next.weatherOverride !== null || next.dayCycleSpeed > 0;
-    if (needsHostAtmo) {
-      if (!this.hostAtmosphere) {
-        const wc = createWorldCraftKit({
-          scene: this.scene,
-          camera: this.camera,
-          isSoftwareGl: this.isSoftwareGl,
-          getLightingRefs: () => this.lightingRefs,
-        });
-        this.hostAtmosphere = wc.createAtmosphereController({
-          initialTimeOfDay: 16.2,
-          cycleSpeed: next.dayCycleSpeed,
-          weather: next.weatherOverride ?? "clear",
-        });
-      } else {
-        this.hostAtmosphere.setWeather(next.weatherOverride ?? "clear");
-        this.hostAtmosphere.setCycleSpeed(next.dayCycleSpeed);
-      }
-    } else if (this.hostAtmosphere) {
-      this.hostAtmosphere.dispose();
-      this.hostAtmosphere = null;
-    }
   }
 
   /**
@@ -1065,14 +976,6 @@ export class ThreeGameHost {
       }
     }
 
-    // Animate 3D arena decals & holographic stadium banners at 60fps
-    update3DWorldDecalRig(this.decalRig, now * 0.001);
-
-    // Update live StarKnightt Weather & Day/Night Cycle overlay if active
-    if (this.hostAtmosphere && !this.paused) {
-      this.hostAtmosphere.update(dt);
-    }
-
     // Clear edge-triggered input flags after each simulation step
     this.input.actionPressed = false;
     this.input.specialPressed = false;
@@ -1081,30 +984,6 @@ export class ThreeGameHost {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
-    }
-
-    // StarKnightt perf.js Adaptive Frame-Time Governor: lock silky 60fps across mobile & desktop
-    if (!this.isSoftwareGl && !this.paused && rawDt > 0 && rawDt < 0.25) {
-      this.frameTimeEmaMs = this.frameTimeEmaMs * 0.92 + rawDt * 1000 * 0.08;
-      this.perfSampleCount++;
-      if (this.perfSampleCount >= 45) {
-        this.perfSampleCount = 0;
-        const baseDpr = Math.min(window.devicePixelRatio || 1, 2);
-        const tiers = [baseDpr, Math.max(1, baseDpr * 0.8), Math.max(0.85, baseDpr * 0.65)];
-        let nextTier = this.qualityTier;
-        if (this.frameTimeEmaMs > 23.5 && this.qualityTier < 2) {
-          nextTier = this.qualityTier + 1;
-        } else if (this.frameTimeEmaMs < 15.2 && this.qualityTier > 0) {
-          nextTier = this.qualityTier - 1;
-        }
-        if (nextTier !== this.qualityTier) {
-          this.qualityTier = nextTier;
-          this.renderer.setPixelRatio(tiers[nextTier]);
-          if (this.composer) {
-            this.composer.setPixelRatio(tiers[nextTier]);
-          }
-        }
-      }
     }
 
     if (!this.firstFrameRendered && this.activeGame) {

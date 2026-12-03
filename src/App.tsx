@@ -16,10 +16,7 @@ import {
   type PlayMode,
   type StudioTuningState,
 } from "./engine3d/types";
-import {
-  embedDecalInSource,
-  synthesizeBrandFromPrompt,
-} from "./engine3d/decalSystem";
+import { embedDecalInSource } from "./engine3d/decalSystem";
 import {
   SHOWCASE_GAMES,
   buildFallbackBlueprint,
@@ -135,7 +132,6 @@ export default function App() {
   const activeGameIdRef = useRef<string>(SHOWCASE_GAMES[0].id);
   const currentUserRef = useRef<CreatorProfile | null>(null);
   const wheelCooldownRef = useRef<number>(0);
-  const swipeFeedRef = useRef<(delta: number) => void>(() => {});
 
   const [games, setGames] = useState<GameRecord[]>(SHOWCASE_GAMES);
   const [feedGames, setFeedGames] = useState<SocialFeedGame[]>(() =>
@@ -355,9 +351,6 @@ export default function App() {
           }
         }
       },
-      onSwipeFeed: (delta) => {
-        swipeFeedRef.current(delta);
-      },
       onError: (msg) => {
         setRuntimeError(msg);
       },
@@ -408,10 +401,6 @@ export default function App() {
     },
     [currentFeedIndex, feedGames, mountFeedGame]
   );
-
-  useEffect(() => {
-    swipeFeedRef.current = handleSwipeFeed;
-  }, [handleSwipeFeed]);
 
   // Mouse wheel & Keyboard feed navigation when in attract mode on the main feed
   useEffect(() => {
@@ -867,13 +856,9 @@ export default function App() {
       setBuildProgress({
         active: true,
         stepIndex: 3,
-        statusText: "Stamping custom 3D livery, decals & mounting game…",
+        statusText: "Mounting & publishing your custom 3D game…",
         error: null,
       });
-
-      const autoDecal = synthesizeBrandFromPrompt(values.concept, blueprint);
-      blueprint = { ...blueprint, decal: autoDecal };
-      source = embedDecalInSource(source, autoDecal);
 
       const saved = await saveCustomGame({ blueprint, source });
       const updatedLibrary = await loadAllGames();

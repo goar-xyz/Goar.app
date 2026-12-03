@@ -6,11 +6,9 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { Game3DBlueprint, GameGenre3D, LightingPresetId } from "../engine3d/types";
-import { GENRE_META, GENRE_ORDER, buildFallbackBlueprint } from "../games3d";
+import type { GameGenre3D, LightingPresetId } from "../engine3d/types";
+import { GENRE_META, GENRE_ORDER } from "../games3d";
 import { LIGHTING_PRESET_LIST } from "../engine3d/lightingPresets";
-import { synthesizeBrandFromPrompt } from "../engine3d/decalSystem";
-import { GameIconBadge } from "./GameIconBadge";
 
 export interface ForgeFormValues {
   genre: GameGenre3D;
@@ -36,109 +34,56 @@ interface ForgeDrawerProps {
   onCancelBuild: () => void;
 }
 
-const QUICK_PROMPTS: Array<{
-  label: string;
-  genre: GameGenre3D;
-  lighting?: LightingPresetId;
-  prompt: string;
-}> = [
+const QUICK_PROMPTS: Array<{ label: string; genre: GameGenre3D; prompt: string }> = [
   {
-    label: "Tactical FPS",
-    genre: "shooter",
-    lighting: "alpine-twilight",
-    prompt:
-      "First-person tactical shooter set in a floodlit Sector 7 shipping container yard with 3D rifle viewmodel, recoil, reload, cover sightlines, and flanking armored troopers",
-  },
-  {
-    label: "Midnight Highway",
-    genre: "racer",
-    lighting: "deep-orbital",
-    prompt:
-      "Endless cinematic midnight highway driving game with curved asphalt road, glowing streetlamps, sports car headlight beams slicing fog, oncoming traffic, near-miss drifts, and rain squalls",
-  },
-  {
-    label: "Coastal City Drive",
-    genre: "racer",
-    lighting: "golden-dusk",
-    prompt:
-      "Golden-hour Miami beachfront open-world driving sandbox with neon Art Deco hotel towers, palm boulevard, drift sports coupe, sunrise sky cycle, and ocean shoreline",
-  },
-  {
-    label: "Bay Motorboat",
-    genre: "racer",
-    lighting: "golden-dusk",
-    prompt:
-      "Late-summer seaside bay motorboat ride carving shimmering waves past fishing cabins, wooden piers, palm islets, and a rotating island lighthouse into golden dusk",
-  },
-  {
-    label: "Steam Train Ride",
+    label: "Make a 3D Snake",
     genre: "dodger",
-    lighting: "golden-dusk",
-    prompt:
-      "Endless cinematic European steam train ride through rolling countryside hills, pine forests, stone tunnels, and glowing dusk villages with throttle control and steam whistle boost",
+    prompt: "Make a snake in a dark obsidian neon arena collecting glowing crimson energy cores with tail boost",
   },
   {
-    label: "Tropical Island",
-    genre: "platformer",
-    lighting: "emerald-ruins",
-    prompt:
-      "Procedural open-world tropical island expedition with live day/night sky cycle, rain squalls, palm groves, cascading waterfall cove, fishing cabins, and a rotating summit lighthouse",
+    label: "Crimson Drift Racer",
+    genre: "racer",
+    prompt: "Midnight turbo street racer weaving through red laser gates and highway traffic at 300 km/h",
   },
   {
-    label: "Jungle Trail FP",
-    genre: "maze",
-    lighting: "emerald-ruins",
-    prompt:
-      "Procedural first-person jungle trail winding through towering emerald palms, glowing dusk fireflies, cascading waterfalls, and ancient stone shrine ruins",
+    label: "Mecha Boss Arena",
+    genre: "arena",
+    prompt: "Armored crimson mech battling waves of security drones with shockwave dash and plasma cannon",
   },
   {
-    label: "Sunset Skate Park",
-    genre: "platformer",
-    lighting: "golden-dusk",
-    prompt:
-      "Golden-hour oceanfront 3D skate park with concrete quarter-pipes, brushed steel grind rails, palms, ollie kickflip combos, and floating sunset trick rings",
+    label: "Void Starfighter",
+    genre: "shooter",
+    prompt: "Deep space interceptor blasting asteroid swarms and dreadnought turrets with twin red lasers",
   },
 ];
 
 const MECHANIC_SUGGESTIONS = [
-  "First-person tactical reload & recoil burst",
-  "Power-slide drift nitro & near-miss multiplier",
-  "Live weather shift (Rain Squall & Fireflies)",
-  "Mega ramp kickflip & steel rail grind combo",
-  "Autonomous Day/Night sky cycle",
+  "Crimson overdrive dash",
+  "Phase shield burst",
+  "Time-slow reflex mode",
+  "Magnetic core pull",
+  "Twin plasma nova",
 ];
 
 function inferGenreFromPrompt(prompt: string, fallback: GameGenre3D): GameGenre3D {
   const lower = prompt.toLowerCase();
-  if (
-    /\b(fps|first[- ]?person|ironhold|tactical|sniper|rifle|gun|shoot|space|laser|alien)\b/.test(
-      lower
-    )
-  ) {
-    return "shooter";
-  }
-  if (
-    /\b(nightdrive|highway|ocean drive|miami|car|drive|driving|boat|bay|motorboat|race|drift)\b/.test(
-      lower
-    )
-  ) {
+  if (lower.includes("race") || lower.includes("car") || lower.includes("drift") || lower.includes("drive")) {
     return "racer";
   }
-  if (/\b(train|golden line|locomotive|railway|snake|dodge|avoid)\b/.test(lower)) {
-    return "dodger";
+  if (lower.includes("shoot") || lower.includes("space") || lower.includes("laser") || lower.includes("alien")) {
+    return "shooter";
   }
-  if (/\b(arena|mech|brawl|zombie)\b/.test(lower)) {
+  if (lower.includes("arena") || lower.includes("mech") || lower.includes("brawl") || lower.includes("zombie")) {
     return "arena";
   }
-  if (
-    /\b(skate|island|lighthouse|jump|run|parkour|platform)\b/.test(lower)
-  ) {
+  if (lower.includes("jump") || lower.includes("run") || lower.includes("parkour") || lower.includes("platform")) {
     return "platformer";
   }
-  if (
-    /\b(jungle|trail|maze|dungeon|labyrinth|puzzle)\b/.test(lower)
-  ) {
+  if (lower.includes("maze") || lower.includes("dungeon") || lower.includes("labyrinth") || lower.includes("puzzle")) {
     return "maze";
+  }
+  if (lower.includes("snake") || lower.includes("dodge") || lower.includes("avoid")) {
+    return "dodger";
   }
   return fallback;
 }
@@ -227,27 +172,6 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
   const radius = 56;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (Math.min(100, Math.max(0, percent)) / 100) * circumference;
-
-  const liveResolvedGenre = inferGenreFromPrompt(concept, genre);
-  const livePreviewBlueprint: Game3DBlueprint = React.useMemo(
-    () =>
-      buildFallbackBlueprint({
-        genre: liveResolvedGenre,
-        concept: concept.trim() || "Crimson Neon Snake",
-        lighting,
-        creator: creator || "Player One",
-        mechanic,
-      }),
-    [liveResolvedGenre, concept, lighting, creator, mechanic]
-  );
-  const livePreviewDecal = React.useMemo(
-    () =>
-      synthesizeBrandFromPrompt(
-        concept.trim() || GENRE_META[liveResolvedGenre].samplePrompt,
-        livePreviewBlueprint
-      ),
-    [concept, liveResolvedGenre, livePreviewBlueprint]
-  );
 
   return (
     <div
@@ -378,23 +302,15 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
           onSubmit={handleSubmit}
           className="w-full max-w-[400px] mx-auto flex flex-col items-stretch space-y-5"
         >
-          {/* Compact Top Brand Header with Live Auto-Synthesized App Icon */}
-          <div className="flex items-center justify-center gap-3.5 mb-1">
-            <GameIconBadge
-              blueprint={livePreviewBlueprint}
-              decalOverride={livePreviewDecal}
-              size="md"
-              onClick={handleRandomize}
-              titleAttr="Live AI App Icon & 3D Livery Preview (Tap to randomize)"
-            />
-            <div className="text-left">
-              <div className="text-xs font-semibold text-red-400">
-                Player One · 3D World &amp; Livery Engine
-              </div>
-              <h1 className="font-display text-xl sm:text-2xl font-bold text-white tracking-tight">
-                What 3D game should we build?
-              </h1>
+          {/* Compact Top Brand Header */}
+          <div className="text-center mb-1">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-900/90 border border-white/10 text-[11px] font-bold tracking-wider text-zinc-200 mb-2">
+              <span className="inline-block w-2 h-2 rounded-full bg-red-500" />
+              PLAYER ONE · 3D WORLD ENGINE
             </div>
+            <h1 className="font-display text-2xl font-bold text-white tracking-tight">
+              What 3D game should we build?
+            </h1>
           </div>
 
           {progress.error && (
@@ -468,30 +384,21 @@ export const ForgeDrawer: React.FC<ForgeDrawerProps> = ({
             </div>
           </div>
 
-          {/* Quick 1-Tap Procedural Build Method Starters */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-400">
-                Procedural Engine Methods
-              </span>
-              <span className="text-[10px] text-red-400 font-semibold">Build From Scratch</span>
-            </div>
-            <div className="flex items-center gap-1.5 overflow-x-auto studio-scroll pb-1">
-              {QUICK_PROMPTS.map((item) => (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => {
-                    setGenre(item.genre);
-                    if (item.lighting) setLighting(item.lighting);
-                    setConcept(item.prompt);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 hover:border-red-500/35 text-xs text-zinc-200 hover:text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+          {/* Quick 1-Tap Prompt Chips */}
+          <div className="flex items-center gap-1.5 overflow-x-auto studio-scroll pb-1">
+            {QUICK_PROMPTS.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => {
+                  setGenre(item.genre);
+                  setConcept(item.prompt);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 hover:border-red-500/35 text-xs text-zinc-300 hover:text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
 
           {/* Expandable 3D Genre & Lighting Drawer (when user taps the bottom-left preset icon) */}

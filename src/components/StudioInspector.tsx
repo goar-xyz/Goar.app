@@ -4,7 +4,6 @@ import {
   type LightingPresetId,
   type StudioRuleBlocks,
   type StudioTuningState,
-  type WeatherMode,
 } from "../engine3d/types";
 
 interface StudioInspectorProps {
@@ -25,21 +24,6 @@ const LIGHTING_OPTIONS: Array<{ id: LightingPresetId | null; label: string; dot:
   { id: "emerald-ruins", label: "Emerald Ruins", dot: "#34d399" },
   { id: "deep-orbital", label: "Deep Orbital", dot: "#38bdf8" },
   { id: "alpine-twilight", label: "Alpine Twilight", dot: "#fb7185" },
-];
-
-const WEATHER_OPTIONS: Array<{ id: WeatherMode | null; label: string; dot: string }> = [
-  { id: null, label: "Default", dot: "#9ca3af" },
-  { id: "clear", label: "Clear", dot: "#fef08a" },
-  { id: "rain", label: "Rain Squall", dot: "#38bdf8" },
-  { id: "fireflies", label: "Fireflies", dot: "#facc15" },
-  { id: "mist", label: "Coastal Mist", dot: "#cbd5e1" },
-];
-
-const DAY_CYCLE_OPTIONS: Array<{ speed: number; label: string }> = [
-  { speed: 0, label: "Static" },
-  { speed: 0.25, label: "Live" },
-  { speed: 0.9, label: "Fast" },
-  { speed: 2.2, label: "Timelapse" },
 ];
 
 const RULE_BLOCK_META: Array<{
@@ -116,12 +100,6 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
       `- Target gameplay pace multiplier: ${tuning.timeScale.toFixed(2)}x`,
       `- Target camera FOV: ${Math.round(tuning.fov)} degrees`,
       tuning.lightingOverride ? `- Lighting preset: ${tuning.lightingOverride}` : "",
-      tuning.weatherOverride
-        ? `- Dynamic Weather via ctx.studio.worldCraft.createAtmosphereController: ${tuning.weatherOverride}`
-        : "",
-      tuning.dayCycleSpeed > 0
-        ? `- Autonomous Day/Night Sky Cycle speed: ${tuning.dayCycleSpeed.toFixed(2)}`
-        : "",
       activeRules.length > 0
         ? `- Active Visual Rule Blocks: ${activeRules.join("; ")}`
         : "- Keep standard arcade rules",
@@ -271,60 +249,6 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                       style={{ backgroundColor: opt.dot }}
                     />
                     <span className="truncate">{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* StarKnightt Dynamic Weather & Day/Night Sky Cycle */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9ca3af]">
-                World-Craft Weather &amp; Day/Night
-              </span>
-              <span className="text-[10px] font-mono text-[#ef4444]">LIVE</span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              {WEATHER_OPTIONS.map((opt) => {
-                const active = tuning.weatherOverride === opt.id;
-                return (
-                  <button
-                    key={String(opt.id)}
-                    type="button"
-                    onClick={() => updateField("weatherOverride", opt.id)}
-                    className={`flex items-center gap-1.5 px-2 py-2 rounded-xl border text-left text-[11px] font-semibold transition ${
-                      active
-                        ? "bg-[#ef4444]/15 border-[#ef4444] text-white"
-                        : "bg-[#151519] border-[#26262e] text-[#cbd5e1] hover:border-[#3e3e49]"
-                    }`}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: opt.dot }}
-                    />
-                    <span className="truncate">{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-4 gap-1.5">
-              {DAY_CYCLE_OPTIONS.map((opt) => {
-                const active = Math.abs(tuning.dayCycleSpeed - opt.speed) < 0.05;
-                return (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => updateField("dayCycleSpeed", opt.speed)}
-                    className={`px-2 py-1.5 rounded-lg border text-center text-[11px] font-semibold transition ${
-                      active
-                        ? "bg-[#ef4444]/20 border-[#ef4444] text-white"
-                        : "bg-[#141418] border-[#26262e] text-[#a1a1aa] hover:text-white"
-                    }`}
-                  >
-                    {opt.label}
                   </button>
                 );
               })}
