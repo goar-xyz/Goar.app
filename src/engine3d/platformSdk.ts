@@ -5,29 +5,66 @@ import type {
   PlatformSdkEvent,
 } from "./types";
 
-/**
- * First-party Player One Runtime SDK interface (`window.PlayerOneSDK`).
- * Host portals, embedded frames, or standalone exports can attach this object
- * to receive lifecycle hooks, scores, cloud saves, and continue-break events.
- */
-export interface PlayerOneHostSdkGlobal {
-  hostId?: string;
-  ready?: () => void;
-  sessionStart?: () => void;
-  sessionEnd?: (finalScore?: number) => void;
-  levelComplete?: (level: number) => void;
-  submitScore?: (score: number) => void;
-  onPause?: (cb: () => void) => void;
-  onResume?: (cb: () => void) => void;
-  onAudioChange?: (cb: (enabled: boolean) => void) => void;
-  audioEnabled?: boolean;
-  requestBreak?: (opts: {
-    kind: "interstitial" | "rewarded";
-    placement: string;
-  }) => Promise<boolean>;
+interface GameSnacksGlobal {
+  game?: {
+    firstFrameReady?: () => void;
+    ready?: () => void;
+    gameOver?: () => void;
+    levelComplete?: (level: number) => void;
+    onPause?: (cb: () => void) => void;
+    onResume?: (cb: () => void) => void;
+  };
+  audio?: {
+    isEnabled?: boolean;
+    subscribe?: (cb: (isEnabled: boolean) => void) => void;
+  };
+  score?: {
+    update?: (score: number) => void;
+  };
+  ad?: {
+    break?: (opts: {
+      type: "start" | "pause" | "next" | "browse" | "reward";
+      name: string;
+      beforeAd?: () => void;
+      afterAd?: () => void;
+      beforeReward?: (showAdFn: () => void) => void;
+      adDismissed?: () => void;
+      adViewed?: () => void;
+      adBreakDone?: (info?: unknown) => void;
+    }) => void;
+  };
   storage?: {
-    get?: (key: string) => Promise<string | null> | string | null;
-    set?: (key: string, value: string) => Promise<void> | void;
+    getItem?: (key: string) => string | null;
+    setItem?: (key: string, value: string) => void;
+    removeItem?: (key: string) => void;
+  };
+}
+
+interface PlaygamaBridgeGlobal {
+  initialize?: (options?: Record<string, unknown>) => Promise<void>;
+  platform?: {
+    id?: string;
+    language?: string;
+    sendMessage?: (message: string) => Promise<void> | void;
+  };
+  game?: {
+    visibilityState?: string;
+    on?: (event: string, cb: (state: string) => void) => void;
+    off?: (event: string, cb: (state: string) => void) => void;
+  };
+  advertisement?: {
+    showInterstitial?: (options?: Record<string, unknown>) => void;
+    showRewarded?: (options?: Record<string, unknown>) => void;
+    on?: (event: string, cb: (state: string) => void) => void;
+    off?: (event: string, cb: (state: string) => void) => void;
+  };
+  storage?: {
+    get?: (key: string) => Promise<unknown>;
+    set?: (key: string, value: unknown) => Promise<void>;
+  };
+  leaderboard?: {
+    isSupported?: boolean;
+    setScore?: (options: Record<string, unknown>) => Promise<void>;
   };
 }
 
@@ -48,7 +85,8 @@ export interface PlatformSdkListeners {
 
 declare global {
   interface Window {
-    PlayerOneSDK?: PlayerOneHostSdkGlobal;
+    GameSnacks?: GameSnacksGlobal;
+    bridge?: PlaygamaBridgeGlobal;
   }
 }
 
@@ -58,14 +96,14 @@ function nowStamp(): string {
 }
 
 /**
- * First-Party Player One SDK Manager.
- * Connects to `window.PlayerOneSDK` when embedded in a Player One portal or
- * native wrapper, and runs an interactive Studio Sandbox locally with automatic
- * tab-visibility pause and persistent local storage.
+ * Unified HTML5 Distribution SDK Adapter.
+ * Connects automatically to Google GameSnacks (`window.GameSnacks`) or
+ * Playgama Bridge (`window.bridge`) in production portals, and provides
+ * an interactive compliance sandbox inside ThreeForge Studio.
  */
 export class PlatformSdkManager {
   private provider: PlatformProvider = "sandbox";
-  private platformId = "player-one-studio";
+  private platformId = "threeforge-sandbox";
   private listeners: PlatformSdkListeners = {};
   private events: PlatformSdkEvent[] = [];
   private nextEventId = 1;
@@ -77,7 +115,7 @@ export class PlatformSdkManager {
 
   private compliance: PlatformSdkCompliance = {
     provider: "sandbox",
-    platformId: "player-one-studio",
+    platformId: "threeforge-sandbox",
     initialized: false,
     firstFrameReady: false,
     gameplayStarted: false,
@@ -127,47 +165,81 @@ export class PlatformSdkManager {
     if (this.initialized) return;
     this.initialized = true;
 
-    const hostSdk = typeof window !== "undefined" ? window.PlayerOneSDK : undefined;
+    const gs = typeof window !== "undefined" ? window.GameSnacks : undefined;
+    const pg = typeof window !== "undefined" ? window.bridge : undefined;
 
-    if (hostSdk) {
-      this.provider = "player-one";
-      this.platformId = hostSdk.hostId || "player-one-host";
-      this.compliance.provider = "player-one";
-      this.compliance.platformId = this.platformId;
+    if (gs && (gs.game || gs.score || gs.audio)) {
+      this.provider = "gamesnacks";
+      this.platformId = "gamesnacks";
+      this.compliance.provider = "gamesnacks";
+      this.compliance.platformId = "gamesnacks";
 
-      if (hostSdk.onAudioChange) {
-        hostSdk.onAudioChange((enabled) => {
-          this.log("PlayerOneSDK.onAudioChange", `enabled=${enabled}`);
+      // Subscribe to GameSnacks Audio toggle
+      if (gs.audio?.subscribe) {
+        gs.audio.subscribe((enabled) => {
+          this.log("GameSnacks.audio.subscribe", `isEnabled=${enabled}`);
           this.listeners.onAudioEnabledChanged?.(Boolean(enabled));
         });
-        if (typeof hostSdk.audioEnabled === "boolean") {
-          this.listeners.onAudioEnabledChanged?.(hostSdk.audioEnabled);
+        this.compliance.audioSubscribed = true;
+        if (typeof gs.audio.isEnabled === "boolean") {
+          this.listeners.onAudioEnabledChanged?.(gs.audio.isEnabled);
         }
       }
-      if (hostSdk.onPause) {
-        hostSdk.onPause(() => {
-          this.log("PlayerOneSDK.onPause", "Host paused session");
+
+      // Subscribe to GameSnacks lifecycle pause/resume
+      if (gs.game?.onPause) {
+        gs.game.onPause(() => {
+          this.log("GameSnacks.game.onPause", "Host requested pause");
           this.listeners.onPauseRequested?.();
         });
       }
-      if (hostSdk.onResume) {
-        hostSdk.onResume(() => {
-          this.log("PlayerOneSDK.onResume", "Host resumed session");
+      if (gs.game?.onResume) {
+        gs.game.onResume(() => {
+          this.log("GameSnacks.game.onResume", "Host requested resume");
           this.listeners.onResumeRequested?.();
         });
       }
-
-      this.compliance.audioSubscribed = true;
       this.compliance.pauseResumeBound = true;
       this.compliance.initialized = true;
-      this.log("PlayerOneSDK.init", `Connected (${this.platformId})`);
+      this.log("GameSnacks.init", "Connected to live Google GameSnacks host");
       return;
     }
 
+    if (pg && typeof pg.initialize === "function") {
+      this.provider = "playgama";
+      this.compliance.provider = "playgama";
+      try {
+        await pg.initialize();
+        this.platformId = pg.platform?.id || "playgama";
+        this.compliance.platformId = this.platformId;
+
+        if (pg.game?.on) {
+          pg.game.on("visibility_state_changed", (state) => {
+            this.log("bridge.game.visibility_state_changed", `state=${state}`);
+            if (state === "hidden") {
+              this.listeners.onPauseRequested?.();
+              this.listeners.onAudioEnabledChanged?.(false);
+            } else {
+              this.listeners.onAudioEnabledChanged?.(true);
+              this.listeners.onResumeRequested?.();
+            }
+          });
+        }
+        this.compliance.audioSubscribed = true;
+        this.compliance.pauseResumeBound = true;
+        this.compliance.initialized = true;
+        this.log("bridge.initialize", `Connected to Playgama Bridge (${this.platformId})`);
+        return;
+      } catch (err) {
+        this.log("bridge.initialize", `Fallback to sandbox (${String(err)})`);
+      }
+    }
+
+    // Studio Sandbox mode (auto-binds browser visibilitychange just like a portal host)
     this.provider = "sandbox";
-    this.platformId = "player-one-studio";
+    this.platformId = "studio-sandbox";
     this.compliance.provider = "sandbox";
-    this.compliance.platformId = "player-one-studio";
+    this.compliance.platformId = "studio-sandbox";
     this.compliance.initialized = true;
     this.compliance.audioSubscribed = true;
     this.compliance.pauseResumeBound = true;
@@ -179,7 +251,7 @@ export class PlatformSdkManager {
         }
       });
     }
-    this.log("PlayerOneSDK.init", "Ready (Studio Sandbox)");
+    this.log("sdk.init", "Dual-SDK ready (GameSnacks + Playgama Bridge sandbox)");
   }
 
   public notifyFirstFrameReady(): void {
@@ -187,8 +259,16 @@ export class PlatformSdkManager {
     this.firstFrameSent = true;
     this.compliance.firstFrameReady = true;
 
-    window.PlayerOneSDK?.ready?.();
-    this.log("PlayerOneSDK.ready", "First WebGL2 frame rendered");
+    if (this.provider === "gamesnacks") {
+      window.GameSnacks?.game?.firstFrameReady?.();
+      window.GameSnacks?.game?.ready?.();
+      this.log("GameSnacks.game.firstFrameReady", "First WebGL frame painted");
+    } else if (this.provider === "playgama") {
+      window.bridge?.platform?.sendMessage?.("game_ready");
+      this.log("bridge.platform.sendMessage", "game_ready");
+    } else {
+      this.log("firstFrameReady", "GameSnacks.firstFrameReady + bridge game_ready");
+    }
   }
 
   public notifyGameplayStart(): void {
@@ -196,16 +276,26 @@ export class PlatformSdkManager {
     this.gameplayActive = true;
     this.compliance.gameplayStarted = true;
 
-    window.PlayerOneSDK?.sessionStart?.();
-    this.log("PlayerOneSDK.sessionStart", "Active play session started");
+    if (this.provider === "playgama") {
+      window.bridge?.platform?.sendMessage?.("gameplay_started");
+      this.log("bridge.platform.sendMessage", "gameplay_started");
+    } else if (this.provider === "gamesnacks") {
+      this.log("GameSnacks.gameplay", "Active play session started");
+    } else {
+      this.log("gameplay_started", "Active 3D session started");
+    }
   }
 
   public notifyGameplayStop(reason = "paused"): void {
     if (!this.gameplayActive) return;
     this.gameplayActive = false;
 
-    window.PlayerOneSDK?.sessionEnd?.();
-    this.log("PlayerOneSDK.sessionEnd", reason);
+    if (this.provider === "playgama") {
+      window.bridge?.platform?.sendMessage?.("gameplay_stopped");
+      this.log("bridge.platform.sendMessage", `gameplay_stopped (${reason})`);
+    } else {
+      this.log("gameplay_stopped", reason);
+    }
   }
 
   public sendScore(score: number, force = false): void {
@@ -219,81 +309,166 @@ export class PlatformSdkManager {
     this.compliance.scoreReported = true;
     this.compliance.lastScoreSent = clean;
 
-    window.PlayerOneSDK?.submitScore?.(clean);
-    this.emitState();
+    if (this.provider === "gamesnacks") {
+      window.GameSnacks?.score?.update?.(clean);
+      this.log("GameSnacks.score.update", `score=${clean}`);
+    } else if (this.provider === "playgama") {
+      if (window.bridge?.leaderboard?.isSupported) {
+        void window.bridge.leaderboard.setScore?.({ score: clean });
+      }
+      this.emitState();
+    } else {
+      this.emitState();
+    }
   }
 
   public notifyGameOver(finalScore: number): void {
     this.sendScore(finalScore, true);
     this.gameplayActive = false;
 
-    window.PlayerOneSDK?.sessionEnd?.(finalScore);
-    this.log("PlayerOneSDK.sessionEnd", `finalScore=${finalScore}`);
+    if (this.provider === "gamesnacks") {
+      window.GameSnacks?.game?.gameOver?.();
+      this.log("GameSnacks.game.gameOver", `finalScore=${finalScore}`);
+    } else if (this.provider === "playgama") {
+      window.bridge?.platform?.sendMessage?.("gameplay_stopped");
+      this.log("bridge.platform.sendMessage", `gameplay_stopped (score=${finalScore})`);
+    } else {
+      this.log("gameOver", `GameSnacks.gameOver + score=${finalScore}`);
+    }
   }
 
   public notifyLevelComplete(level: number): void {
     const lv = Math.max(1, Math.floor(level));
-    window.PlayerOneSDK?.levelComplete?.(lv);
-    this.log("PlayerOneSDK.levelComplete", `wave=${lv}`);
+    if (this.provider === "gamesnacks") {
+      window.GameSnacks?.game?.levelComplete?.(lv);
+      this.log("GameSnacks.game.levelComplete", `level=${lv}`);
+    } else {
+      this.log("levelComplete", `Wave / Level ${lv} cleared`);
+    }
   }
 
   public simulatePlatformPause(): void {
-    this.log("PlayerOneSDK.onPause", "Sandbox pause triggered");
-    this.notifyGameplayStop("sandbox_pause");
+    this.log("sandbox.onPause", "Simulated host pause + gameplay_stopped");
+    this.notifyGameplayStop("host_pause");
     this.listeners.onPauseRequested?.();
   }
 
   public simulatePlatformResume(): void {
-    this.log("PlayerOneSDK.onResume", "Sandbox resume triggered");
+    this.log("sandbox.onResume", "Simulated host resume");
     this.listeners.onResumeRequested?.();
   }
 
   public simulatePlatformAudioToggle(enabled: boolean): void {
-    this.log("PlayerOneSDK.onAudioChange", `enabled=${enabled}`);
+    this.log("sandbox.audio.subscribe", `isEnabled=${enabled}`);
     this.listeners.onAudioEnabledChanged?.(enabled);
   }
 
-  public async showInterstitial(placementName = "between-runs"): Promise<boolean> {
+  public showInterstitial(placementName = "between-runs"): Promise<boolean> {
     this.compliance.adBreakTested = true;
 
-    if (this.provider === "player-one" && window.PlayerOneSDK?.requestBreak) {
-      this.listeners.onPauseRequested?.();
-      this.listeners.onAudioEnabledChanged?.(false);
-      try {
-        const ok = await window.PlayerOneSDK.requestBreak({
-          kind: "interstitial",
-          placement: placementName,
+    if (this.provider === "gamesnacks" && window.GameSnacks?.ad?.break) {
+      return new Promise((resolve) => {
+        window.GameSnacks!.ad!.break!({
+          type: "next",
+          name: placementName,
+          beforeAd: () => {
+            this.listeners.onPauseRequested?.();
+            this.listeners.onAudioEnabledChanged?.(false);
+          },
+          afterAd: () => {
+            this.listeners.onAudioEnabledChanged?.(true);
+            this.listeners.onResumeRequested?.();
+          },
+          adBreakDone: () => {
+            this.log("GameSnacks.ad.break", `next:${placementName} done`);
+            resolve(true);
+          },
         });
-        this.log("PlayerOneSDK.requestBreak", `interstitial:${placementName}`);
-        return Boolean(ok);
-      } finally {
-        this.listeners.onAudioEnabledChanged?.(true);
-        this.listeners.onResumeRequested?.();
-      }
+      });
     }
 
+    if (this.provider === "playgama" && window.bridge?.advertisement?.showInterstitial) {
+      return new Promise((resolve) => {
+        const adv = window.bridge!.advertisement!;
+        const onState = (state: string) => {
+          if (state === "opened") {
+            this.listeners.onPauseRequested?.();
+            this.listeners.onAudioEnabledChanged?.(false);
+          } else if (state === "closed" || state === "failed") {
+            adv.off?.("interstitial_state_changed", onState);
+            this.listeners.onAudioEnabledChanged?.(true);
+            this.listeners.onResumeRequested?.();
+            this.log("bridge.advertisement.showInterstitial", `state=${state}`);
+            resolve(state === "closed");
+          }
+        };
+        adv.on?.("interstitial_state_changed", onState);
+        adv.showInterstitial!();
+      });
+    }
+
+    // Studio Sandbox interactive interstitial preview
     return this.runSandboxAd("interstitial", placementName, 2);
   }
 
-  public async showRewarded(placementName = "second-wind"): Promise<boolean> {
+  public showRewarded(placementName = "second-wind"): Promise<boolean> {
     this.compliance.rewardedTested = true;
 
-    if (this.provider === "player-one" && window.PlayerOneSDK?.requestBreak) {
-      this.listeners.onPauseRequested?.();
-      this.listeners.onAudioEnabledChanged?.(false);
-      try {
-        const granted = await window.PlayerOneSDK.requestBreak({
-          kind: "rewarded",
-          placement: placementName,
+    if (this.provider === "gamesnacks" && window.GameSnacks?.ad?.break) {
+      return new Promise((resolve) => {
+        let rewarded = false;
+        window.GameSnacks!.ad!.break!({
+          type: "reward",
+          name: placementName,
+          beforeAd: () => {
+            this.listeners.onPauseRequested?.();
+            this.listeners.onAudioEnabledChanged?.(false);
+          },
+          beforeReward: (showAdFn) => {
+            showAdFn();
+          },
+          adViewed: () => {
+            rewarded = true;
+          },
+          adDismissed: () => {
+            rewarded = false;
+          },
+          afterAd: () => {
+            this.listeners.onAudioEnabledChanged?.(true);
+            this.listeners.onResumeRequested?.();
+          },
+          adBreakDone: () => {
+            this.log("GameSnacks.ad.break", `reward:${placementName} granted=${rewarded}`);
+            resolve(rewarded);
+          },
         });
-        this.log("PlayerOneSDK.requestBreak", `rewarded:${placementName} granted=${granted}`);
-        return Boolean(granted);
-      } finally {
-        this.listeners.onAudioEnabledChanged?.(true);
-        this.listeners.onResumeRequested?.();
-      }
+      });
     }
 
+    if (this.provider === "playgama" && window.bridge?.advertisement?.showRewarded) {
+      return new Promise((resolve) => {
+        const adv = window.bridge!.advertisement!;
+        let rewarded = false;
+        const onState = (state: string) => {
+          if (state === "opened") {
+            this.listeners.onPauseRequested?.();
+            this.listeners.onAudioEnabledChanged?.(false);
+          } else if (state === "rewarded") {
+            rewarded = true;
+          } else if (state === "closed" || state === "failed") {
+            adv.off?.("rewarded_state_changed", onState);
+            this.listeners.onAudioEnabledChanged?.(true);
+            this.listeners.onResumeRequested?.();
+            this.log("bridge.advertisement.showRewarded", `granted=${rewarded}`);
+            resolve(rewarded);
+          }
+        };
+        adv.on?.("rewarded_state_changed", onState);
+        adv.showRewarded!();
+      });
+    }
+
+    // Studio Sandbox interactive rewarded preview
     return this.runSandboxAd("rewarded", placementName, 2);
   }
 
@@ -306,8 +481,8 @@ export class PlatformSdkManager {
     this.simAdKind = kind;
     this.listeners.onPauseRequested?.();
     this.log(
-      "PlayerOneSDK.requestBreak",
-      `${kind} (${placement})`
+      kind === "rewarded" ? "ad.showRewarded" : "ad.showInterstitial",
+      `Sandbox preview (${placement})`
     );
 
     return new Promise((resolve) => {
@@ -346,8 +521,8 @@ export class PlatformSdkManager {
     this.listeners.onSimulatedAdChanged?.(null);
     if (resolver) {
       this.log(
-        "PlayerOneSDK.breakComplete",
-        granted ? `${this.simAdKind} granted` : "Dismissed early"
+        this.simAdKind === "rewarded" ? "ad.rewardedComplete" : "ad.interstitialComplete",
+        granted ? "Reward granted & audio/loop restored" : "Dismissed early"
       );
       resolver(granted);
     }
@@ -358,11 +533,16 @@ export class PlatformSdkManager {
   }
 
   public async saveData(key: string, value: string): Promise<void> {
-    const namespaced = `p1_${key}`;
+    const namespaced = `threeforge_${key}`;
     try {
-      if (this.provider === "player-one" && window.PlayerOneSDK?.storage?.set) {
-        await window.PlayerOneSDK.storage.set(namespaced, value);
-        this.log("PlayerOneSDK.storage.set", namespaced);
+      if (this.provider === "gamesnacks" && window.GameSnacks?.storage?.setItem) {
+        window.GameSnacks.storage.setItem(namespaced, value);
+        this.log("GameSnacks.storage.setItem", namespaced);
+        return;
+      }
+      if (this.provider === "playgama" && window.bridge?.storage?.set) {
+        await window.bridge.storage.set(namespaced, value);
+        this.log("bridge.storage.set", namespaced);
         return;
       }
       if (typeof localStorage !== "undefined") {
@@ -374,10 +554,13 @@ export class PlatformSdkManager {
   }
 
   public async loadData(key: string): Promise<string | null> {
-    const namespaced = `p1_${key}`;
+    const namespaced = `threeforge_${key}`;
     try {
-      if (this.provider === "player-one" && window.PlayerOneSDK?.storage?.get) {
-        const res = await window.PlayerOneSDK.storage.get(namespaced);
+      if (this.provider === "gamesnacks" && window.GameSnacks?.storage?.getItem) {
+        return window.GameSnacks.storage.getItem(namespaced);
+      }
+      if (this.provider === "playgama" && window.bridge?.storage?.get) {
+        const res = await window.bridge.storage.get(namespaced);
         return typeof res === "string" ? res : null;
       }
       if (typeof localStorage !== "undefined") {

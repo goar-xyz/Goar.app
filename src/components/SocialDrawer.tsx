@@ -22,7 +22,6 @@ import {
   type SocialFeedGame,
 } from "../studio/socialFeed";
 import { GENRE_META } from "../games3d";
-import { resolveGameArtwork } from "../studio/showcaseArt";
 import { GameIconBadge } from "./GameIconBadge";
 
 interface SocialDrawerProps {
@@ -128,7 +127,7 @@ export const SocialDrawer: React.FC<SocialDrawerProps> = ({
               [
                 { id: "library", label: "My Games" },
                 { id: "social", label: "Community" },
-                { id: "publish", label: "Share & Export" },
+                { id: "publish", label: "Publish SDKs" },
               ] as const
             ).map((t) => (
               <button
@@ -152,7 +151,6 @@ export const SocialDrawer: React.FC<SocialDrawerProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             <GameIconBadge
               blueprint={activeFeedGame.blueprint}
-              gameId={activeFeedGame.id}
               source={activeFeedGame.source}
               size="sm"
             />
@@ -436,32 +434,18 @@ export const SocialDrawer: React.FC<SocialDrawerProps> = ({
               {allFeedGames.map((g, index) => {
                 const isCurrent = g.id === activeFeedGame.id;
                 const gLabel = GENRE_META[g.blueprint.genre]?.label || g.blueprint.genre;
-                const art = resolveGameArtwork(g.blueprint, g.id);
                 return (
                   <div
                     key={g.id}
-                    className={`overflow-hidden rounded-2xl border transition-colors flex flex-col justify-between ${
+                    className={`p-4 rounded-2xl border transition-colors flex flex-col justify-between ${
                       isCurrent
                         ? "border-red-500/70 bg-red-500/10"
                         : "border-white/10 bg-zinc-900/60 hover:border-white/25"
                     }`}
                   >
-                    <div className="relative h-28 w-full overflow-hidden bg-zinc-950">
-                      <img
-                        src={art.bannerUrl}
-                        alt={`${g.blueprint.title} cover artwork`}
-                        className="w-full h-full object-cover object-center"
-                      />
-                      <div
-                        aria-hidden="true"
-                        className="absolute inset-0 bg-gradient-to-t from-[#111116] via-[#111116]/35 to-transparent"
-                      />
-                    </div>
-                    <div className="p-4 pt-2 flex flex-col justify-between flex-1">
                     <div className="flex items-start gap-3.5">
                       <GameIconBadge
                         blueprint={g.blueprint}
-                        gameId={g.id}
                         source={g.source}
                         size="md"
                       />
@@ -511,7 +495,6 @@ export const SocialDrawer: React.FC<SocialDrawerProps> = ({
                         </button>
                       </div>
                     </div>
-                    </div>
                   </div>
                 );
               })}
@@ -546,7 +529,6 @@ export const SocialDrawer: React.FC<SocialDrawerProps> = ({
                     <div className="flex items-start gap-3">
                       <GameIconBadge
                         blueprint={g.blueprint}
-                        gameId={g.id}
                         source={g.source}
                         size="sm"
                       />

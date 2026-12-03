@@ -1,26 +1,20 @@
 /// <reference types="vite/client" />
 
-declare module "*.jpg" {
+import type { ArcadeStage, BenchResult } from "./stage/ArcadeStage";
+import type { CheckResult } from "./selftest/SelfTest";
+
+declare module "*?raw" {
   const src: string;
   export default src;
 }
 
-declare module "*.jpeg" {
-  const src: string;
-  export default src;
-}
-
-declare module "*.png" {
-  const src: string;
-  export default src;
-}
-
-declare module "*.webp" {
-  const src: string;
-  export default src;
-}
-
-declare module "*.svg" {
-  const src: string;
-  export default src;
+declare global {
+  interface Window {
+    __ARCADE_STAGE__?: ArcadeStage;
+    __PLAYGLOW_STAGE__?: ArcadeStage;
+    __STAGE__?: ArcadeStage;
+    __BENCH_RESULT__?: BenchResult;
+    __BENCH_RUNNING__?: boolean;
+    __SELFTEST_RESULTS__?: CheckResult[];
+  }
 }

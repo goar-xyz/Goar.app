@@ -1,162 +1,92 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { animate, spring as createSpring } from "animejs";
+import React, { useState } from "react";
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Check,
   ChevronDown,
   ChevronUp,
-  Eye,
-  EyeOff,
   Gift,
-  Heart,
-  Home,
-  MessageSquare,
-  Palette,
-  Pause,
   Play,
   RotateCcw,
-  Share2,
   Sparkles,
   Trophy,
+  Zap,
 } from "lucide-react";
 import type { Game3DBlueprint, HudSnapshot, PlayMode } from "../engine3d/types";
 import type { SimulatedAdState } from "../engine3d/platformSdk";
 import { GENRE_META } from "../games3d";
 import { getLightingPreset } from "../engine3d/lightingPresets";
-import { resolveGameArtwork } from "../studio/showcaseArt";
 import { GameIconBadge } from "./GameIconBadge";
-import { ConsoleControls } from "./ConsoleControls";
 
-export interface ChallengeTarget {
+export interface PlayDropChallengeTarget {
   targetScore: number;
   challenger: string;
 }
 
 interface GameHudProps {
-  gameId: string;
   blueprint: Game3DBlueprint;
   source: string;
   authorHandle: string;
   remixedFromTitle?: string;
   feedIndex: number;
   feedTotal: number;
-  likesCount: number;
-  commentsCount: number;
-  liked: boolean;
   hud: HudSnapshot;
   mode: PlayMode;
   paused: boolean;
   drawerOpen: boolean;
-  dockCollapsed: boolean;
   simulatedAd: SimulatedAdState | null;
-  challengeTarget?: ChallengeTarget | null;
+  challengeTarget?: PlayDropChallengeTarget | null;
   onStartPlay: () => void;
-  onExitToFeed: () => void;
-  onTogglePause: () => void;
   onPrevFeedGame: () => void;
   onNextFeedGame: () => void;
-  onToggleLike: () => void;
   onContinueRewarded: () => void;
   onResume: () => void;
-  onFocusCreatePrompt: () => void;
+  onOpenForge: () => void;
   onOpenCommunity: () => void;
   onOpenDecalStudio: () => void;
-  onOpenShare: () => void;
   onCopyChallengeLink: () => void;
   onFinishSimulatedAd: (granted: boolean) => void;
-  onAnalogMove: (x: number, y: number, opts?: { active?: boolean; gyroActive?: boolean }) => void;
-  onAnalogLook: (dx: number, dy: number) => void;
-  onVirtualAction: (key: "action" | "special", pressed: boolean) => void;
+}
+
+function dispatchVirtualKey(code: string, key: string, type: "keydown" | "keyup") {
+  window.dispatchEvent(
+    new KeyboardEvent(type, {
+      code,
+      key,
+      bubbles: true,
+    })
+  );
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
-  gameId,
   blueprint,
   source,
   authorHandle,
   remixedFromTitle,
   feedIndex,
   feedTotal,
-  likesCount,
-  commentsCount,
-  liked,
   hud,
   mode,
   paused,
   drawerOpen,
-  dockCollapsed,
   simulatedAd,
   challengeTarget,
   onStartPlay,
-  onExitToFeed,
-  onTogglePause,
   onPrevFeedGame,
   onNextFeedGame,
-  onToggleLike,
   onContinueRewarded,
   onResume,
-  onFocusCreatePrompt,
+  onOpenForge,
   onOpenCommunity,
   onOpenDecalStudio,
-  onOpenShare,
   onCopyChallengeLink,
   onFinishSimulatedAd,
-  onAnalogMove,
-  onAnalogLook,
-  onVirtualAction,
 }) => {
   const [copiedChallenge, setCopiedChallenge] = useState(false);
-  // Show the LIVE 3D world immediately on Start Screen; optional toggle previews full-bleed Cover Art
-  const [showCoverPoster, setShowCoverPoster] = useState(false);
-  const comboRef = useRef<HTMLSpanElement | null>(null);
-  const toastRef = useRef<HTMLDivElement | null>(null);
-  const startLockupRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setShowCoverPoster(false);
-  }, [gameId]);
-
-  useEffect(() => {
-    if (mode !== "attract" || drawerOpen || !startLockupRef.current) return;
-    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      return;
-    }
-    animate(startLockupRef.current, {
-      translateY: [12, 0],
-      opacity: [0, 1],
-      duration: 200,
-      ease: "outQuad",
-    });
-  }, [gameId, mode, drawerOpen]);
-
-  useEffect(() => {
-    if (mode !== "playing" || hud.combo <= 1 || !comboRef.current) return;
-    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      return;
-    }
-    animate(comboRef.current, {
-      scale: [1.42, 1],
-      ease: createSpring({ stiffness: 360, damping: 16 }),
-    });
-  }, [hud.combo, mode]);
-
-  useEffect(() => {
-    if (mode !== "playing" || !hud.toast || !toastRef.current) return;
-    if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-      return;
-    }
-    animate(toastRef.current, {
-      translateY: [-8, 0],
-      opacity: [0, 1],
-      ease: createSpring({ stiffness: 320, damping: 20 }),
-    });
-  }, [hud.toast, mode]);
-
   const genreLabel = GENRE_META[blueprint.genre]?.label || blueprint.genre;
   const lightingLabel = getLightingPreset(blueprint.lighting).label;
-  const artwork = useMemo(
-    () => resolveGameArtwork(blueprint, gameId),
-    [blueprint, gameId]
-  );
 
   const challengeBeaten =
     challengeTarget && hud.score > challengeTarget.targetScore;
@@ -167,62 +97,37 @@ export const GameHud: React.FC<GameHudProps> = ({
     setTimeout(() => setCopiedChallenge(false), 2000);
   };
 
+  const bindTouchKey = (code: string, key: string) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dispatchVirtualKey(code, key, "keydown");
+    },
+    onPointerUp: (e: React.PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dispatchVirtualKey(code, key, "keyup");
+    },
+    onPointerLeave: () => {
+      dispatchVirtualKey(code, key, "keyup");
+    },
+    onPointerCancel: () => {
+      dispatchVirtualKey(code, key, "keyup");
+    },
+  });
+
   return (
     <>
-      {/* 1. Minimal Solid Top-Left Gameplay HUD (ONLY visible during active gameplay) */}
-      {!drawerOpen && mode === "playing" && (
+      {/* 1. Clean Top-Left Telemetry Bar (only shown during active play or attract, never squished) */}
+      {!drawerOpen && (
         <div
-          className="fixed top-4 left-4 sm:left-6 z-20 select-none max-w-sm pointer-events-none"
+          className="fixed top-[68px] left-4 sm:left-6 z-20 pointer-events-none select-none max-w-xs"
           aria-live="polite"
         >
-          <div className="pointer-events-auto px-4 py-2.5 rounded-2xl border border-white/12 bg-[#0c0e14]/92 shadow-xl space-y-2">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-baseline gap-3 font-mono tabular-nums">
-                <div>
-                  <span className="text-[10px] uppercase tracking-wider text-zinc-400 mr-1.5">
-                    Score
-                  </span>
-                  <strong className="text-base font-extrabold text-white">
-                    {hud.score.toLocaleString()}
-                  </strong>
-                </div>
-                <span className="text-zinc-700">·</span>
-                <div className="text-xs text-zinc-400">
-                  Best <strong className="text-zinc-200">{hud.best.toLocaleString()}</strong>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={onTogglePause}
-                  aria-label={paused ? "Resume Game" : "Pause Game"}
-                  title="Pause (P)"
-                  className="h-7 w-7 rounded-lg bg-[#161923] hover:bg-zinc-800 border border-white/10 text-zinc-200 hover:text-white inline-flex items-center justify-center cursor-pointer"
-                >
-                  {paused ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={onStartPlay}
-                  aria-label="Restart Run"
-                  title="Restart"
-                  className="h-7 w-7 rounded-lg bg-[#161923] hover:bg-zinc-800 border border-white/10 text-zinc-200 hover:text-white inline-flex items-center justify-center cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onExitToFeed}
-                  aria-label="Exit to Feed"
-                  title="Exit to Feed"
-                  className="h-7 w-7 rounded-lg bg-[#161923] hover:bg-zinc-800 border border-white/10 text-zinc-200 hover:text-white inline-flex items-center justify-center cursor-pointer"
-                >
-                  <Home className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
+          <div
+            className="px-4 py-2.5 rounded-2xl border border-white/10 shadow-xl"
+            style={{ backgroundColor: "rgba(11, 11, 15, 0.85)" }}
+          >
             <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-zinc-200">
               <span>
                 <span className="text-zinc-500 mr-1">LIVES</span>
@@ -236,9 +141,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               {hud.combo > 1 && (
                 <>
                   <span className="text-zinc-700">·</span>
-                  <span ref={comboRef} className="inline-block text-red-400 font-bold">
-                    x{hud.combo}
-                  </span>
+                  <span className="text-red-400 font-bold">x{hud.combo}</span>
                 </>
               )}
               {hud.speed !== null && (
@@ -249,13 +152,14 @@ export const GameHud: React.FC<GameHudProps> = ({
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            {/* Special Energy Meter */}
+            <div className="mt-2 flex items-center gap-2">
               <span className="text-[10px] uppercase tracking-wider text-zinc-400 shrink-0">
-                Energy
+                Special
               </span>
               <div className="flex-1 h-1.5 rounded-full bg-zinc-800 overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-red-600 to-amber-400 transition-transform duration-100 origin-left"
+                  className="h-full bg-gradient-to-r from-red-600 to-red-400 transition-transform duration-100 origin-left"
                   style={{
                     transform: `scaleX(${Math.max(0, Math.min(1, hud.energy / 100))})`,
                   }}
@@ -266,8 +170,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               </span>
             </div>
 
+            {/* PlayDrop Head-to-Head Challenge Banner */}
             {challengeTarget && (
-              <div className="pt-1.5 border-t border-white/10 flex items-center justify-between gap-2 text-xs">
+              <div className="mt-2 pt-2 border-t border-white/10 flex items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1 font-semibold text-red-300 truncate">
                   <Trophy className="w-3.5 h-3.5 text-red-400 shrink-0" />
                   {challengeBeaten
@@ -281,10 +186,10 @@ export const GameHud: React.FC<GameHudProps> = ({
             )}
           </div>
 
-          {hud.toast && (
+          {hud.toast && mode === "playing" && (
             <div
-              ref={toastRef}
-              className="mt-2 inline-block px-3.5 py-1.5 rounded-xl border border-red-500/40 bg-[#150e14]/95 text-xs font-semibold text-red-200 shadow-lg"
+              className="mt-2 inline-block px-4 py-2 rounded-xl border border-red-500/40 text-xs font-semibold text-red-200 shadow-lg"
+              style={{ backgroundColor: "rgba(18, 12, 15, 0.94)" }}
             >
               {hud.toast}
             </div>
@@ -292,230 +197,175 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* 2. Play Store Console-Grade Analog Joystick & Gyroscope Controls during Active Gameplay */}
+      {/* 2. Responsive On-Screen Arcade Controls during Gameplay (D-Pad Left + Action/Special Right) */}
       {!drawerOpen && mode === "playing" && !paused && (
-        <ConsoleControls
-          genre={blueprint.genre}
-          bottomOffsetClass={dockCollapsed ? "bottom-9" : "bottom-[88px]"}
-          onAnalogMove={onAnalogMove}
-          onAnalogLook={onAnalogLook}
-          onVirtualAction={onVirtualAction}
-        />
+        <div className="fixed inset-x-0 bottom-[90px] z-20 px-4 sm:px-8 flex items-end justify-between pointer-events-none select-none">
+          {/* Left: Clean Touch D-Pad */}
+          <div className="pointer-events-auto grid grid-cols-3 gap-1.5 w-36 h-36">
+            <div />
+            <button
+              type="button"
+              aria-label="Move Up"
+              {...bindTouchKey("ArrowUp", "ArrowUp")}
+              className="rounded-2xl border border-white/15 bg-[#111117]/80 active:bg-red-600/80 active:border-red-400 text-white flex items-center justify-center shadow-lg cursor-pointer"
+            >
+              <ArrowUp className="w-5 h-5" />
+            </button>
+            <div />
+            <button
+              type="button"
+              aria-label="Move Left"
+              {...bindTouchKey("ArrowLeft", "ArrowLeft")}
+              className="rounded-2xl border border-white/15 bg-[#111117]/80 active:bg-red-600/80 active:border-red-400 text-white flex items-center justify-center shadow-lg cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Move Down"
+              {...bindTouchKey("ArrowDown", "ArrowDown")}
+              className="rounded-2xl border border-white/15 bg-[#111117]/80 active:bg-red-600/80 active:border-red-400 text-white flex items-center justify-center shadow-lg cursor-pointer"
+            >
+              <ArrowDown className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Move Right"
+              {...bindTouchKey("ArrowRight", "ArrowRight")}
+              className="rounded-2xl border border-white/15 bg-[#111117]/80 active:bg-red-600/80 active:border-red-400 text-white flex items-center justify-center shadow-lg cursor-pointer"
+            >
+              <ArrowRight className="w-5 h-5" />
+            </button>
+          </div>
+
+          {/* Right: Action & Special Buttons */}
+          <div className="pointer-events-auto flex items-center gap-3">
+            <button
+              type="button"
+              aria-label="Special Ability"
+              {...bindTouchKey("ShiftLeft", "Shift")}
+              className="w-16 h-16 rounded-full border border-red-500/50 bg-[#161014]/90 active:bg-red-600 text-red-300 active:text-white flex flex-col items-center justify-center gap-0.5 shadow-xl cursor-pointer"
+            >
+              <Zap className="w-5 h-5 text-red-400" />
+              <span className="text-[10px] font-bold uppercase">Boost</span>
+            </button>
+
+            <button
+              type="button"
+              aria-label="Primary Action"
+              {...bindTouchKey("Space", " ")}
+              className="w-20 h-20 rounded-full border-2 border-red-400 bg-red-600/90 active:bg-red-500 text-white flex flex-col items-center justify-center gap-0.5 shadow-[0_0_25px_rgba(239,68,68,0.45)] cursor-pointer"
+            >
+              <Play className="w-6 h-6 fill-current" />
+              <span className="text-[11px] font-extrabold uppercase">Action</span>
+            </button>
+          </div>
+        </div>
       )}
 
-      {/* 3. Live 3D Showcase Feed Overlay + Optional Full-Bleed Cover Art Preview + Right Social Rail */}
+      {/* 3. TikTok-Style Bottom-Left Game Card (Attract Mode — Unsquished, Spacious & Clear of Right Rail) */}
       {!drawerOpen && mode === "attract" && (
-        <section
-          aria-label={`${blueprint.title} Showcase`}
-          className="fixed inset-x-0 top-[52px] bottom-[74px] z-20 pointer-events-none overflow-hidden"
-        >
-          {/* Optional Full-Bleed Commercial Cover Art Backdrop (Live 3D Scene is visible by default!) */}
+        <div className="fixed left-4 sm:left-6 right-20 sm:right-24 bottom-[92px] z-20 flex justify-start pointer-events-none">
           <div
-            className={`absolute inset-0 transition-opacity duration-300 ${
-              showCoverPoster ? "opacity-100" : "opacity-0"
-            }`}
+            className="pointer-events-auto max-w-md w-full rounded-3xl border border-white/12 p-5 shadow-2xl space-y-3.5"
+            style={{ backgroundColor: "rgba(12, 12, 17, 0.93)" }}
           >
-            <img
-              src={artwork.bannerUrl}
-              alt={`${blueprint.title} cover key art`}
-              draggable={false}
-              className="w-full h-full object-cover object-center"
-            />
-          </div>
-
-          {/* Measured Bottom Gradient Scrim for Guaranteed Legibility Over Live 3D Scene */}
-          <div
-            aria-hidden="true"
-            className="absolute inset-x-0 bottom-0 h-72"
-            style={{
-              background:
-                "linear-gradient(180deg, rgba(7,8,12,0) 0%, rgba(7,8,12,0.58) 45%, rgba(7,8,12,0.92) 100%)",
-            }}
-          />
-
-          {/* Top-Left Subtle Cover Poster Preview Toggle */}
-          <div className="absolute top-3.5 left-4 sm:left-6 pointer-events-auto flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowCoverPoster((v) => !v)}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-[#0c0e14]/88 hover:bg-[#171b26] border border-white/12 text-xs font-semibold text-zinc-100 transition-colors cursor-pointer"
-            >
-              {showCoverPoster ? (
-                <>
-                  <EyeOff className="w-3.5 h-3.5 text-red-400" />
-                  <span>Live 3D Stage</span>
-                </>
-              ) : (
-                <>
-                  <Eye className="w-3.5 h-3.5 text-red-400" />
-                  <span>Cover Art</span>
-                </>
-              )}
-            </button>
-
-            <span className="h-8 px-2.5 rounded-xl bg-[#0c0e14]/82 border border-white/10 text-[11px] font-mono text-zinc-300 inline-flex items-center">
-              #{feedIndex + 1} / {Math.max(1, feedTotal)}
-            </span>
-          </div>
-
-          {/* Right-Side Sleek Social Feed Action Rail (Iconic Player One Layout) */}
-          <aside
-            aria-label="World actions"
-            className="absolute right-3.5 sm:right-6 bottom-6 flex flex-col items-center gap-2.5 pointer-events-auto"
-          >
-            <button
-              type="button"
-              onClick={onPrevFeedGame}
-              title="Previous World"
-              aria-label="Previous World"
-              className="w-11 h-11 rounded-2xl bg-[#0d1018]/90 hover:bg-[#1a1e2a] border border-white/14 text-zinc-200 hover:text-white flex items-center justify-center shadow-lg cursor-pointer"
-            >
-              <ChevronUp className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleLike}
-              aria-label="Like World"
-              className="flex flex-col items-center gap-0.5 cursor-pointer group"
-            >
-              <span
-                className={`w-11 h-11 rounded-2xl border flex items-center justify-center shadow-lg transition-colors ${
-                  liked
-                    ? "bg-red-600/90 border-red-400 text-white"
-                    : "bg-[#0d1018]/90 group-hover:bg-[#1a1e2a] border-white/14 text-zinc-100"
-                }`}
-              >
-                <Heart className={`w-5 h-5 ${liked ? "fill-current" : ""}`} />
-              </span>
-              <span className="text-[11px] font-mono font-semibold text-zinc-200 drop-shadow">
-                {likesCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenCommunity}
-              aria-label="Open Community Comments"
-              className="flex flex-col items-center gap-0.5 cursor-pointer group"
-            >
-              <span className="w-11 h-11 rounded-2xl bg-[#0d1018]/90 group-hover:bg-[#1a1e2a] border border-white/14 text-zinc-100 flex items-center justify-center shadow-lg">
-                <MessageSquare className="w-5 h-5" />
-              </span>
-              <span className="text-[11px] font-mono font-semibold text-zinc-200 drop-shadow">
-                {commentsCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenDecalStudio}
-              aria-label="Customize Cover Art and Decals"
-              className="flex flex-col items-center gap-0.5 cursor-pointer group"
-            >
-              <span className="w-11 h-11 rounded-2xl bg-[#0d1018]/90 group-hover:bg-[#1a1e2a] border border-white/14 text-zinc-100 flex items-center justify-center shadow-lg">
-                <Palette className="w-5 h-5 text-red-400" />
-              </span>
-              <span className="text-[10px] font-semibold text-zinc-300 drop-shadow">Art</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenShare}
-              aria-label="Share or Export World"
-              className="flex flex-col items-center gap-0.5 cursor-pointer group"
-            >
-              <span className="w-11 h-11 rounded-2xl bg-[#0d1018]/90 group-hover:bg-[#1a1e2a] border border-white/14 text-zinc-100 flex items-center justify-center shadow-lg">
-                <Share2 className="w-5 h-5" />
-              </span>
-              <span className="text-[10px] font-semibold text-zinc-300 drop-shadow">Share</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onNextFeedGame}
-              title="Next World"
-              aria-label="Next World"
-              className="w-11 h-11 rounded-2xl bg-[#0d1018]/90 hover:bg-[#1a1e2a] border border-white/14 text-zinc-200 hover:text-white flex items-center justify-center shadow-lg cursor-pointer"
-            >
-              <ChevronDown className="w-5 h-5" />
-            </button>
-          </aside>
-
-          {/* Bottom-Left Game Title Lockup + Prominent Play Now CTA */}
-          <div className="absolute left-4 sm:left-7 right-20 bottom-6">
-            <div ref={startLockupRef} className="pointer-events-auto max-w-xl space-y-3">
-              {challengeTarget && (
-                <div className="inline-flex items-center gap-3 px-4 py-2 rounded-xl bg-[#2a1116]/95 border border-red-500/50 text-xs">
-                  <span className="font-bold text-red-200 inline-flex items-center gap-1.5">
-                    <Trophy className="w-4 h-4 text-red-400" />
-                    Challenge from @{challengeTarget.challenger}
-                  </span>
-                  <span className="font-mono font-bold text-white">
-                    {challengeTarget.targetScore.toLocaleString()} pts
-                  </span>
-                </div>
-              )}
-
-              <div className="flex items-end gap-3.5">
-                <GameIconBadge
-                  blueprint={blueprint}
-                  gameId={gameId}
-                  source={source}
-                  size="lg"
-                  onClick={onOpenDecalStudio}
-                  titleAttr="Customize Cover Artwork & 3D Livery"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-300 font-medium">
-                    <button
-                      type="button"
-                      onClick={onOpenCommunity}
-                      className="text-red-400 hover:underline font-bold cursor-pointer"
-                    >
-                      @{authorHandle}
-                    </button>
-                    <span className="text-zinc-500">·</span>
-                    <span>{genreLabel}</span>
-                    <span className="text-zinc-500">·</span>
-                    <span>{lightingLabel}</span>
-                  </div>
-
-                  <h1 className="font-display text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-[1.02] mt-1 drop-shadow-[0_4px_18px_rgba(0,0,0,0.8)]">
-                    {blueprint.title}
-                  </h1>
-                </div>
+            {challengeTarget && (
+              <div className="px-3.5 py-2 rounded-xl bg-red-600/20 border border-red-500/45 flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-red-300 inline-flex items-center gap-1.5">
+                  <Trophy className="w-4 h-4 text-red-400" />
+                  Challenge from @{challengeTarget.challenger}
+                </span>
+                <span className="font-mono font-bold text-white">
+                  {challengeTarget.targetScore.toLocaleString()} pts
+                </span>
               </div>
+            )}
 
-              <div className="space-y-1">
-                <p className="text-sm sm:text-base text-zinc-100 leading-snug max-w-lg drop-shadow">
+            <div className="flex items-start gap-3.5">
+              <GameIconBadge
+                blueprint={blueprint}
+                source={source}
+                size="lg"
+                onClick={onOpenDecalStudio}
+                titleAttr="Tap to customize App Icon & 3D World Decals"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
+                  <button
+                    type="button"
+                    onClick={onOpenCommunity}
+                    className="text-red-400 hover:underline font-bold cursor-pointer"
+                  >
+                    @{authorHandle}
+                  </button>
+                  <span>·</span>
+                  <span>{genreLabel}</span>
+                  <span>·</span>
+                  <span>{lightingLabel}</span>
+                  <span>·</span>
+                  <span className="font-mono">
+                    #{feedIndex + 1}/{Math.max(1, feedTotal)}
+                  </span>
+                </div>
+
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold text-white mt-1 leading-tight truncate">
+                  {blueprint.title}
+                </h2>
+
+                <p className="text-xs sm:text-sm text-zinc-300 mt-1 line-clamp-2 leading-relaxed">
                   {blueprint.tagline}
                 </p>
-                <p className="text-xs text-zinc-300 font-mono">
-                  {blueprint.controlsSummary}
-                  {remixedFromTitle ? ` · Remixed from ${remixedFromTitle}` : ""}
-                </p>
-              </div>
 
-              <div className="flex items-center gap-2.5 pt-0.5 max-w-sm">
-                <button
-                  type="button"
-                  onClick={onStartPlay}
-                  className="flex-1 h-12 inline-flex items-center justify-center gap-2.5 px-7 text-sm sm:text-base font-extrabold text-white bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-600 rounded-2xl shadow-[0_10px_28px_rgba(239,68,68,0.45)] transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>{challengeTarget ? "Accept Challenge" : "Play Now"}</span>
-                </button>
+                {remixedFromTitle && (
+                  <p className="text-xs text-red-400 mt-1">
+                    Remixed from {remixedFromTitle}
+                  </p>
+                )}
               </div>
             </div>
+
+            {/* Big, Unsquished Primary Action Row */}
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={onStartPlay}
+                className="flex-1 h-12 inline-flex items-center justify-center gap-2 px-6 text-sm font-extrabold text-white bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-600 rounded-2xl shadow-[0_8px_24px_rgba(239,68,68,0.4)] transition-all active:scale-[0.99] whitespace-nowrap cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                {challengeTarget ? "Accept Challenge" : "Play Game"}
+              </button>
+
+              <button
+                type="button"
+                onClick={onPrevFeedGame}
+                title="Previous Game"
+                className="h-12 w-12 rounded-2xl inline-flex items-center justify-center text-zinc-200 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-white/12 transition-colors cursor-pointer shrink-0"
+              >
+                <ChevronUp className="w-5 h-5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onNextFeedGame}
+                title="Next Game"
+                className="h-12 px-4 rounded-2xl inline-flex items-center justify-center gap-1.5 text-xs font-bold text-zinc-100 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-white/12 transition-colors cursor-pointer shrink-0"
+              >
+                <span>Next</span>
+                <ChevronDown className="w-4 h-4 text-red-400" />
+              </button>
+            </div>
           </div>
-        </section>
+        </div>
       )}
 
       {/* 4. Paused Modal */}
       {!drawerOpen && mode === "playing" && paused && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center px-4 pointer-events-none">
-          <div className="pointer-events-auto rounded-3xl border border-white/12 bg-[#0d0f16]/96 px-7 py-6 text-center max-w-sm w-full shadow-2xl space-y-4">
+        <div className="fixed inset-0 bottom-[76px] z-30 flex items-center justify-center px-4 pointer-events-none">
+          <div
+            className="pointer-events-auto rounded-3xl border border-white/12 px-7 py-6 text-center max-w-sm w-full shadow-2xl space-y-4"
+            style={{ backgroundColor: "rgba(14, 14, 19, 0.96)" }}
+          >
             <h2 className="font-display text-2xl font-bold text-white">Game Paused</h2>
             <p className="text-xs text-zinc-400">{blueprint.controlsSummary}</p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2">
@@ -537,11 +387,11 @@ export const GameHud: React.FC<GameHudProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onExitToFeed}
+                onClick={onNextFeedGame}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-3 text-sm font-medium text-zinc-200 bg-zinc-900 hover:bg-zinc-800 border border-white/10 rounded-xl transition-colors cursor-pointer"
               >
-                <Home className="w-4 h-4 text-red-400" />
-                <span>Feed</span>
+                <span>Next Game</span>
+                <ChevronDown className="w-4 h-4 text-red-400" />
               </button>
             </div>
           </div>
@@ -550,8 +400,11 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* 5. Game Over Modal */}
       {!drawerOpen && mode === "gameover" && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center px-4 pointer-events-none">
-          <div className="pointer-events-auto rounded-3xl border border-white/12 bg-[#0d0f16]/96 px-7 py-6 text-center max-w-md w-full shadow-2xl">
+        <div className="fixed inset-0 bottom-[76px] z-30 flex items-center justify-center px-4 pointer-events-none">
+          <div
+            className="pointer-events-auto rounded-3xl border border-white/12 px-7 py-6 text-center max-w-md w-full shadow-2xl"
+            style={{ backgroundColor: "rgba(14, 14, 19, 0.96)" }}
+          >
             <p className="text-xs text-red-400 font-semibold">{blueprint.title}</p>
             <h2 className="font-display text-3xl font-bold text-white mt-1">
               {challengeBeaten ? "Challenge Conquered!" : "Run Complete"}
@@ -618,11 +471,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                 onClick={onNextFeedGame}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-zinc-200 bg-zinc-900 hover:bg-zinc-800 border border-white/10 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
               >
-                <span>Next World</span>
+                <span>Next Game</span>
+                <ChevronDown className="w-4 h-4 text-red-400" />
               </button>
               <button
                 type="button"
-                onClick={onFocusCreatePrompt}
+                onClick={onOpenForge}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-zinc-200 bg-zinc-900 hover:bg-zinc-800 border border-white/10 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Sparkles className="w-4 h-4 text-red-400" />
@@ -633,25 +487,29 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
-      {/* 6. First-Party Player One SDK Session Break Overlay */}
+      {/* 6. Simulated SDK Ad Break Overlay */}
       {simulatedAd && simulatedAd.active && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-[#07070a]/92"
+          className="fixed inset-0 z-50 flex items-center justify-center px-4"
+          style={{ backgroundColor: "rgba(7, 7, 10, 0.9)" }}
           role="dialog"
           aria-modal="true"
-          aria-label="Player One SDK session break"
+          aria-label="Simulated platform ad break"
         >
-          <div className="max-w-md w-full rounded-3xl border border-white/14 bg-[#121217] px-7 py-6 text-center shadow-2xl">
+          <div
+            className="max-w-md w-full rounded-3xl border border-white/14 px-7 py-6 text-center shadow-2xl"
+            style={{ backgroundColor: "#121217" }}
+          >
             <p className="text-xs text-red-400 font-semibold">
-              Player One SDK · Studio Sandbox
+              SDK Sandbox · GameSnacks & Playgama Bridge
             </p>
             <h2 className="font-display text-xl font-bold text-white mt-1.5">
               {simulatedAd.kind === "rewarded"
-                ? "Second Wind Continue Break"
-                : "Session Intermission Break"}
+                ? "Simulated Rewarded Video Break"
+                : "Simulated Interstitial Ad Break"}
             </h2>
             <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
-              Game loop paused and audio muted for placement{" "}
+              Game loop paused and audio muted during placement{" "}
               <span className="font-mono text-zinc-200">{simulatedAd.placement}</span>.
               Completes in{" "}
               <span className="font-mono tabular-nums text-red-400">
@@ -666,7 +524,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-500 rounded-xl transition-colors cursor-pointer"
               >
                 {simulatedAd.kind === "rewarded"
-                  ? "Grant Second Wind"
+                  ? "Complete & Grant Reward"
                   : "Complete Break"}
               </button>
               <button

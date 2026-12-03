@@ -3,7 +3,6 @@ import { Play, Shield, Sparkles, Trash2, X } from "lucide-react";
 import type { GameRecord } from "../engine3d/types";
 import { GENRE_META } from "../games3d";
 import { getLightingPreset } from "../engine3d/lightingPresets";
-import { resolveGameArtwork } from "../studio/showcaseArt";
 import { GameIconBadge } from "./GameIconBadge";
 
 interface LibraryDrawerProps {
@@ -39,32 +38,18 @@ export const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
     const genreLabel = GENRE_META[game.blueprint.genre]?.label || game.blueprint.genre;
     const lighting = getLightingPreset(game.blueprint.lighting);
 
-    const keyArt = resolveGameArtwork(game.blueprint, game.id).bannerUrl;
-
     return (
       <div
         key={game.id}
-        className={`relative overflow-hidden flex items-center justify-between gap-3.5 px-4 py-3.5 rounded-2xl border transition-colors ${
+        className={`flex items-center justify-between gap-3.5 px-4 py-3.5 rounded-2xl border transition-colors ${
           isActive
             ? "border-red-500/60 bg-red-500/10"
             : "border-white/10 bg-zinc-900/70 hover:border-white/25"
         }`}
       >
-        {keyArt && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 opacity-30"
-            style={{
-              backgroundImage: `linear-gradient(90deg, rgba(11,11,16,0.92) 0%, rgba(11,11,16,0.55) 55%, rgba(11,11,16,0.88) 100%), url(${keyArt})`,
-              backgroundSize: "cover",
-              backgroundPosition: "center",
-            }}
-          />
-        )}
-        <div className="relative z-10 flex items-center gap-3.5 min-w-0 flex-1">
+        <div className="flex items-center gap-3.5 min-w-0 flex-1">
           <GameIconBadge
             blueprint={game.blueprint}
-            gameId={game.id}
             source={game.source}
             size="md"
             onClick={
@@ -87,7 +72,7 @@ export const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
           </div>
         </div>
 
-        <div className="relative z-10 flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {onCustomizeDecal && (
             <button
               type="button"
@@ -141,7 +126,7 @@ export const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
           <div>
             <h2 className="font-display text-xl font-bold text-white">My 3D Games</h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Your custom 3D worlds and featured studio games.
+              Your generated Three.js games and studio templates.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -172,7 +157,7 @@ export const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
               [
                 { id: "library", label: "My Games" },
                 { id: "social", label: "Community" },
-                { id: "publish", label: "Share & Export" },
+                { id: "publish", label: "Publish SDKs" },
               ] as const
             ).map((t) => (
               <button

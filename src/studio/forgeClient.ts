@@ -1,22 +1,4 @@
-import type {
-  Game3DBlueprint,
-  GameArtDirection,
-  GameDecalConfig,
-  GameGenre3D,
-  LightingPresetId,
-} from "../engine3d/types";
-
-export type NanoBananaQuality = "fast" | "hd";
-
-export interface AdkArtStudioResponse {
-  decal: GameDecalConfig;
-  artDirection: GameArtDirection;
-  lightingRecommendation: LightingPresetId;
-  iconDataUrl: string | null;
-  bannerDataUrl: string | null;
-  modelUsed: string;
-  adkTrace: string[];
-}
+import type { Game3DBlueprint, GameGenre3D, LightingPresetId } from "../engine3d/types";
 
 async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
@@ -79,17 +61,4 @@ export async function requestGameTweak(
 ): Promise<string> {
   const res = await postJson<{ source: string }>("/api/forge/tweak", params, signal);
   return res.source;
-}
-
-export async function requestAdkArtStudio(
-  params: {
-    concept?: string;
-    blueprint: Partial<Game3DBlueprint>;
-    stylePrompt?: string;
-    quality?: NanoBananaQuality;
-    generateBanner?: boolean;
-  },
-  signal?: AbortSignal
-): Promise<AdkArtStudioResponse> {
-  return postJson<AdkArtStudioResponse>("/api/forge/art-studio", params, signal);
 }

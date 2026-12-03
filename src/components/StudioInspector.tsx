@@ -277,11 +277,11 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </div>
           </div>
 
-          {/* Dynamic Weather & Day/Night Sky Cycle */}
+          {/* StarKnightt Dynamic Weather & Day/Night Sky Cycle */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9ca3af]">
-                Atmosphere &amp; Day/Night
+                World-Craft Weather &amp; Day/Night
               </span>
               <span className="text-[10px] font-mono text-[#ef4444]">LIVE</span>
             </div>
@@ -331,11 +331,11 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
             </div>
           </div>
 
-          {/* Modular Visual Rule Blocks */}
+          {/* GDevelop-Style Visual Rule Blocks */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#9ca3af]">
-                Rule Blocks (No-Code)
+                Visual Rule Blocks (No-Code)
               </span>
               <span className="text-[10px] font-mono text-[#ef4444]">
                 LIVE

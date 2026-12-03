@@ -4,19 +4,8 @@ import { createTextureFactory, createSkyDomeMesh } from "./proceduralTextures";
 import { createPrefabFactory } from "./prefabs";
 import { createStudioBehaviors } from "./behaviors";
 import { createWorldCraftKit } from "./worldCraft";
-import { createShaderWorldKit } from "./shaderLibrary";
-import { createVfxKit } from "./vfxPostFx";
-import { createMotionStudioKit } from "./motionStudio";
-import { createAwesomeSystemsKit } from "./awesomeSystems";
 import { proceduralAudio } from "./proceduralAudio";
-import type {
-  AnimatorClipType,
-  CameraMode,
-  LightingPresetId,
-  PostFxKit,
-  ProceduralAnimatorKit,
-  StudioKit,
-} from "./types";
+import type { CameraMode, LightingPresetId, StudioKit } from "./types";
 
 export interface StudioLightingRefs {
   keyLight: THREE.DirectionalLight;
@@ -43,25 +32,7 @@ interface ActiveRing {
   maxScale: number;
 }
 
-interface AnimatorEntry {
-  target: THREE.Object3D;
-  clip: AnimatorClipType;
-  amplitude: number;
-  speed: number;
-  axis: "x" | "y" | "z";
-  phase: number;
-  baseY: number;
-  baseScale: number;
-}
-
 const MAX_PARTICLES = 180;
-
-const NOOP_POST_FX: PostFxKit = {
-  configure: () => {},
-  pulseChromatic: () => {},
-  getGrade: () => "crisp",
-  reset: () => {},
-};
 
 export function createStudioKit(opts: {
   scene: THREE.Scene;
@@ -73,7 +44,6 @@ export function createStudioKit(opts: {
   trackTexture: (t: THREE.Texture) => void;
   onHitStop?: (seconds: number) => void;
   onLightingSetup?: (refs: StudioLightingRefs) => void;
-  postFx?: PostFxKit;
 }): StudioKit {
   const {
     scene,
@@ -98,74 +68,6 @@ export function createStudioKit(opts: {
     isSoftwareGl,
     getLightingRefs: () => localLightingRefs,
   });
-  const shaders = createShaderWorldKit({ scene, isSoftwareGl });
-  const vfx = createVfxKit({ scene, isSoftwareGl });
-  const motion = createMotionStudioKit({ camera });
-  const systems = createAwesomeSystemsKit({ scene, camera, isSoftwareGl, trackTexture });
-  const postFx: PostFxKit = opts.postFx ?? NOOP_POST_FX;
-
-  // Centralized zero-GC procedural clip animator
-  const animEntries: AnimatorEntry[] = [];
-  let animElapsed = 0;
-  const animator: ProceduralAnimatorKit = {
-    attach(target, clip, clipOpts = {}) {
-      const entry: AnimatorEntry = {
-        target,
-        clip,
-        amplitude: clipOpts.amplitude ?? (clip === "hoverBob" ? 0.16 : clip === "wingFlap" ? 0.45 : 0.18),
-        speed: clipOpts.speed ?? (clip === "beaconSpin" ? 2.4 : clip === "wheelSpin" ? 8.0 : 3.2),
-        axis: clipOpts.axis ?? "y",
-        phase: clipOpts.phase ?? Math.random() * Math.PI * 2,
-        baseY: target.position.y,
-        baseScale: target.scale.x || 1,
-      };
-      animEntries.push(entry);
-      return () => {
-        const idx = animEntries.indexOf(entry);
-        if (idx >= 0) animEntries.splice(idx, 1);
-      };
-    },
-    update(dt: number, speedFactor = 1) {
-      if (animEntries.length === 0) return;
-      animElapsed += dt;
-      for (let i = 0; i < animEntries.length; i++) {
-        const e = animEntries[i];
-        const t = animElapsed * e.speed + e.phase;
-        switch (e.clip) {
-          case "hoverBob":
-            e.target.position.y = e.baseY + Math.sin(t) * e.amplitude;
-            e.target.rotation.x = Math.cos(t * 0.7) * 0.035;
-            break;
-          case "wheelSpin":
-            e.target.rotation[e.axis] -= dt * e.speed * speedFactor;
-            break;
-          case "bipedStride":
-            e.target.position.y = e.baseY + Math.abs(Math.sin(t * speedFactor)) * e.amplitude;
-            e.target.rotation.z = Math.sin(t * speedFactor) * 0.06;
-            break;
-          case "orbitHalo":
-            e.target.rotation.z += dt * e.speed;
-            e.target.rotation.x = Math.sin(t * 0.5) * 0.18;
-            break;
-          case "wingFlap":
-            e.target.rotation.z = Math.sin(t) * e.amplitude;
-            break;
-          case "portalPulse": {
-            const s = e.baseScale * (1 + Math.sin(t) * e.amplitude);
-            e.target.scale.setScalar(Math.max(0.2, s));
-            break;
-          }
-          case "beaconSpin":
-            e.target.rotation[e.axis] += dt * e.speed;
-            break;
-        }
-      }
-    },
-    clear() {
-      animEntries.length = 0;
-      animElapsed = 0;
-    },
-  };
 
   // Pooled GPU InstancedMesh particle system (zero per-frame GC)
   const particleGeo = new THREE.OctahedronGeometry(0.16, 0);
@@ -210,73 +112,9 @@ export function createStudioKit(opts: {
   const _desiredLook = new THREE.Vector3();
   const _currentLook = new THREE.Vector3();
   const _shakeOffset = new THREE.Vector3();
-  const _chaseOffset = new THREE.Vector3();
-  const _chaseLook = new THREE.Vector3();
-  const _isoOffset = new THREE.Vector3();
-  const _isoLook = new THREE.Vector3();
   let shakeIntensity = 0;
-  let currentBank = 0;
   let lookInitialized = false;
-  let particlesUpdatedThisFrame = false;
   let contactShadowTex: THREE.CanvasTexture | null = null;
-
-  const setFov = (targetFov: number, dt: number) => {
-    const offset = getFovOffset ? getFovOffset() : 0;
-    const clamped = THREE.MathUtils.clamp(targetFov + offset, 42, 92);
-    const next = THREE.MathUtils.damp(camera.fov, clamped, 7, dt);
-    if (Math.abs(next - camera.fov) > 0.02) {
-      camera.fov = next;
-      camera.updateProjectionMatrix();
-    }
-  };
-
-  const follow = (
-    targetPos: THREE.Vector3,
-    offset: THREE.Vector3,
-    lookAhead: THREE.Vector3,
-    dt: number,
-    smooth = 6,
-    bankAngle = 0
-  ) => {
-    const mode = getCameraMode();
-    const mult = mode === "wide" ? 1.38 : mode === "cinematic" ? 0.88 : 1.0;
-    const heightBoost = mode === "wide" ? 1.35 : mode === "cinematic" ? 0.72 : 1.0;
-
-    _desiredCamPos.set(
-      targetPos.x + offset.x * mult,
-      targetPos.y + offset.y * heightBoost,
-      targetPos.z + offset.z * mult
-    );
-    _desiredLook.copy(targetPos).add(lookAhead);
-
-    if (!lookInitialized) {
-      camera.position.copy(_desiredCamPos);
-      _currentLook.copy(_desiredLook);
-      lookInitialized = true;
-    } else {
-      const alpha = 1 - Math.exp(-smooth * dt);
-      camera.position.lerp(_desiredCamPos, alpha);
-      _currentLook.lerp(_desiredLook, alpha);
-    }
-
-    if (shakeIntensity > 0.002) {
-      _shakeOffset.set(
-        (Math.random() - 0.5) * shakeIntensity,
-        (Math.random() - 0.5) * shakeIntensity,
-        (Math.random() - 0.5) * shakeIntensity * 0.5
-      );
-      camera.position.add(_shakeOffset);
-      shakeIntensity = THREE.MathUtils.damp(shakeIntensity, 0, 10, dt);
-    } else {
-      shakeIntensity = 0;
-    }
-
-    currentBank = THREE.MathUtils.damp(currentBank, bankAngle, 6, dt);
-    camera.lookAt(_currentLook);
-    if (Math.abs(currentBank) > 0.0005) {
-      camera.rotateZ(currentBank);
-    }
-  };
 
   return {
     setupLighting(presetId?: LightingPresetId) {
@@ -386,12 +224,6 @@ export function createStudioKit(opts: {
     prefabs,
     worldCraft,
     behaviors,
-    shaders,
-    vfx,
-    postFx,
-    motion,
-    animator,
-    systems,
 
     createContactShadow(radius = 1.25) {
       if (!contactShadowTex) {
@@ -461,7 +293,6 @@ export function createStudioKit(opts: {
       },
 
       update(dt: number) {
-        particlesUpdatedThisFrame = true;
         if (particlePoolAttached) {
           let dirty = false;
           for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -505,16 +336,6 @@ export function createStudioKit(opts: {
         }
       },
 
-      beginFrame() {
-        particlesUpdatedThisFrame = false;
-      },
-
-      stepIfIdle(dt: number) {
-        if (!particlesUpdatedThisFrame) {
-          this.update(dt);
-        }
-      },
-
       clear() {
         for (let i = 0; i < MAX_PARTICLES; i++) {
           particles[i].alive = false;
@@ -527,8 +348,6 @@ export function createStudioKit(opts: {
         }
         activeRings.length = 0;
         lookInitialized = false;
-        currentBank = 0;
-        particlesUpdatedThisFrame = false;
       },
     },
 
@@ -536,50 +355,47 @@ export function createStudioKit(opts: {
       play: (name) => proceduralAudio.play(name),
       setMuted: (m) => proceduralAudio.setMuted(m),
       isMuted: () => proceduralAudio.isMuted(),
-      setSoundscape: (preset, volume) => proceduralAudio.setSoundscape(preset, volume),
-      setEngineRpm: (rpm01) => proceduralAudio.setEngineRpm(rpm01),
-      stopAmbience: () => proceduralAudio.stopAmbience(),
     },
 
     cameraRig: {
-      follow,
+      follow(targetPos, offset, lookAhead, dt, smooth = 6, bankAngle = 0) {
+        const mode = getCameraMode();
+        const mult = mode === "wide" ? 1.38 : mode === "cinematic" ? 0.88 : 1.0;
+        const heightBoost = mode === "wide" ? 1.35 : mode === "cinematic" ? 0.72 : 1.0;
 
-      chaseDrift(targetPos, heading, speed01, steer, dt, opts = {}) {
-        const dist = (opts.distance ?? 9.5) + speed01 * 2.2;
-        const height = opts.height ?? 4.2;
-        const baseFov = opts.baseFov ?? 60;
-        const boostFov = opts.boostFov ?? 74;
-        const sinH = Math.sin(heading);
-        const cosH = Math.cos(heading);
-        _chaseOffset.set(sinH * dist + steer * 1.35, height, cosH * dist);
-        _chaseLook.set(-sinH * 10, 1.1, -cosH * 10);
-        follow(targetPos, _chaseOffset, _chaseLook, dt, 7.5, -steer * 0.045);
-        setFov(baseFov + (boostFov - baseFov) * THREE.MathUtils.clamp(speed01, 0, 1), dt);
-      },
+        _desiredCamPos.set(
+          targetPos.x + offset.x * mult,
+          targetPos.y + offset.y * heightBoost,
+          targetPos.z + offset.z * mult
+        );
+        _desiredLook.copy(targetPos).add(lookAhead);
 
-      tacticalFps(eyePos, yaw, pitch, bobOffset, recoil, dt) {
-        camera.position.set(eyePos.x, eyePos.y + bobOffset, eyePos.z);
+        if (!lookInitialized) {
+          camera.position.copy(_desiredCamPos);
+          _currentLook.copy(_desiredLook);
+          lookInitialized = true;
+        } else {
+          const alpha = 1 - Math.exp(-smooth * dt);
+          camera.position.lerp(_desiredCamPos, alpha);
+          _currentLook.lerp(_desiredLook, alpha);
+        }
+
         if (shakeIntensity > 0.002) {
-          camera.position.x += (Math.random() - 0.5) * shakeIntensity * 0.45;
-          camera.position.y += (Math.random() - 0.5) * shakeIntensity * 0.45;
-          shakeIntensity = THREE.MathUtils.damp(shakeIntensity, 0, 12, dt);
+          _shakeOffset.set(
+            (Math.random() - 0.5) * shakeIntensity,
+            (Math.random() - 0.5) * shakeIntensity,
+            (Math.random() - 0.5) * shakeIntensity * 0.5
+          );
+          camera.position.add(_shakeOffset);
+          shakeIntensity = THREE.MathUtils.damp(shakeIntensity, 0, 10, dt);
         } else {
           shakeIntensity = 0;
         }
-        camera.rotation.order = "YXZ";
-        camera.rotation.y = yaw;
-        camera.rotation.x = pitch + recoil * 0.055;
-        camera.rotation.z = 0;
-        currentBank = 0;
-        lookInitialized = false;
-      },
 
-      isometricAction(targetPos, velX, velZ, dt, opts = {}) {
-        const height = opts.height ?? 17;
-        const backOffset = opts.backOffset ?? 15;
-        _isoOffset.set(velX * 0.14, height, backOffset + velZ * 0.14);
-        _isoLook.set(velX * 0.25, 0.4, velZ * 0.25);
-        follow(targetPos, _isoOffset, _isoLook, dt, 6.5, 0);
+        camera.lookAt(_currentLook);
+        if (bankAngle !== 0) {
+          camera.rotation.z = THREE.MathUtils.damp(camera.rotation.z, bankAngle, 6, dt);
+        }
       },
 
       orbitAttract(center, radius, height, speed, elapsed) {
@@ -590,7 +406,6 @@ export function createStudioKit(opts: {
           center.z + Math.sin(angle) * radius
         );
         camera.lookAt(center);
-        currentBank = 0;
         lookInitialized = false;
       },
 
@@ -598,7 +413,16 @@ export function createStudioKit(opts: {
         shakeIntensity = Math.min(1.6, Math.max(shakeIntensity, intensity));
       },
 
-      setFov,
+      setFov(targetFov: number, dt: number) {
+        const offset = getFovOffset ? getFovOffset() : 0;
+        const clamped = THREE.MathUtils.clamp(targetFov + offset, 42, 92);
+        const next = THREE.MathUtils.damp(camera.fov, clamped, 7, dt);
+        if (Math.abs(next - camera.fov) > 0.02) {
+          camera.fov = next;
+          camera.updateProjectionMatrix();
+        }
+      },
+
       getCameraMode,
     },
   };

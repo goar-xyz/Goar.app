@@ -3,15 +3,12 @@ import {
   Check,
   Download,
   FileImage,
-  Image as ImageIcon,
   Layers,
-  Loader2,
   Palette,
   RotateCcw,
   Shield,
   Shuffle,
   Sparkles,
-  Trash2,
   Wand2,
   X,
 } from "lucide-react";
@@ -30,20 +27,14 @@ import {
   computeDefaultBadgeText,
   extractDecalFromSource,
   getDefaultDecalForBlueprint,
-  renderBrandKitPosterDataUrlAsync,
-  renderGameIconDataUrlAsync,
+  renderBrandKitPosterDataUrl,
+  renderGameIconDataUrl,
   synthesizeBrandFromPrompt,
 } from "../engine3d/decalSystem";
-import {
-  requestAdkArtStudio,
-  type NanoBananaQuality,
-} from "../studio/forgeClient";
-import { resolveGameArtwork } from "../studio/showcaseArt";
 import { GameIconBadge } from "./GameIconBadge";
 
 interface DecalStudioDrawerProps {
   open: boolean;
-  gameId?: string;
   blueprint: Game3DBlueprint;
   source: string;
   onClose: () => void;
@@ -62,37 +53,24 @@ const AI_BRAND_CHIPS = [
 
 export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
   open,
-  gameId,
   blueprint,
   source,
   onClose,
   onLivePreview,
   onSaveDecal,
 }) => {
-  const resolveInitialDraft = () => {
-    const base = extractDecalFromSource(source, blueprint);
-    const art = resolveGameArtwork(blueprint, gameId);
-    return {
-      ...base,
-      artworkIconUrl: base.artworkIconUrl || art.iconUrl,
-      artworkBannerUrl: base.artworkBannerUrl || art.bannerUrl,
-    };
-  };
-
-  const [draft, setDraft] = useState<GameDecalConfig>(resolveInitialDraft);
+  const [draft, setDraft] = useState<GameDecalConfig>(() =>
+    extractDecalFromSource(source, blueprint)
+  );
   const [brandPrompt, setBrandPrompt] = useState("");
-  const [artQuality, setArtQuality] = useState<NanoBananaQuality>("fast");
-  const [isGeneratingArt, setIsGeneratingArt] = useState(false);
-  const [artError, setArtError] = useState<string | null>(null);
-  const [adkTrace, setAdkTrace] = useState<string[]>([]);
   const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setDraft(resolveInitialDraft());
-      setArtError(null);
+      const resolved = extractDecalFromSource(source, blueprint);
+      setDraft(resolved);
     }
-  }, [open, source, blueprint, gameId]);
+  }, [open, source, blueprint]);
 
   if (!open) return null;
 
@@ -102,55 +80,17 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
     onLivePreview(next);
   };
 
-  const handleGenerateAdkArtwork = async (overrideStyle?: string) => {
-    if (isGeneratingArt) return;
-    setIsGeneratingArt(true);
-    setArtError(null);
-    try {
-      const styleText = (overrideStyle ?? brandPrompt).trim();
-      const result = await requestAdkArtStudio({
-        blueprint,
-        stylePrompt: styleText || undefined,
-        quality: artQuality,
-        generateBanner: true,
-      });
-      const next: GameDecalConfig = {
-        ...draft,
-        ...result.decal,
-        artworkIconUrl: result.iconDataUrl || draft.artworkIconUrl,
-        artworkBannerUrl: result.bannerDataUrl || draft.artworkBannerUrl,
-        artStyleNotes: result.artDirection.summary,
-        artModel: result.modelUsed,
-      };
-      setDraft(next);
-      setAdkTrace(result.adkTrace || []);
-      onLivePreview(next);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setArtError(msg);
-    } finally {
-      setIsGeneratingArt(false);
-    }
-  };
-
-  const handleApplyQuickVectorTheme = (themeText: string) => {
+  const handleApplyBrandTheme = (themeText: string) => {
     const clean = themeText.trim();
     if (!clean) return;
-    const synthesized = synthesizeBrandFromPrompt(clean, blueprint);
-    const next: GameDecalConfig = {
-      ...synthesized,
-      artworkIconUrl: draft.artworkIconUrl,
-      artworkBannerUrl: draft.artworkBannerUrl,
-      artStyleNotes: draft.artStyleNotes,
-      artModel: draft.artModel,
-    };
+    const next = synthesizeBrandFromPrompt(clean, blueprint);
     setDraft(next);
     onLivePreview(next);
   };
 
   const handleBrandFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void handleGenerateAdkArtwork(brandPrompt);
+    handleApplyBrandTheme(brandPrompt || blueprint.title);
   };
 
   const handleRandomize = () => {
@@ -178,7 +118,6 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
       decal: undefined,
     });
     setDraft(base);
-    setAdkTrace([]);
     onLivePreview(base);
   };
 
@@ -188,8 +127,8 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "player-one-game";
 
-  const handleDownloadIcon = async () => {
-    const url = await renderGameIconDataUrlAsync(draft, blueprint.title, 512);
+  const handleDownloadIcon = () => {
+    const url = renderGameIconDataUrl(draft, blueprint.title, 512);
     if (!url) return;
     const a = document.createElement("a");
     a.href = url;
@@ -197,20 +136,12 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
     a.click();
   };
 
-  const handleDownloadBrandSheet = async () => {
-    const url = await renderBrandKitPosterDataUrlAsync(draft, blueprint);
+  const handleDownloadBrandSheet = () => {
+    const url = renderBrandKitPosterDataUrl(draft, blueprint);
     if (!url) return;
     const a = document.createElement("a");
     a.href = url;
     a.download = `${getSlug()}-brand-decal-kit-1024.png`;
-    a.click();
-  };
-
-  const handleDownloadKeyArt = () => {
-    if (!draft.artworkBannerUrl) return;
-    const a = document.createElement("a");
-    a.href = draft.artworkBannerUrl;
-    a.download = `${getSlug()}-key-art-16x9.png`;
     a.click();
   };
 
@@ -276,7 +207,6 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
             <div className="flex items-center gap-4">
               <GameIconBadge
                 blueprint={blueprint}
-                gameId={gameId}
                 decalOverride={draft}
                 size="xl"
               />
@@ -296,9 +226,7 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
             <div className="flex sm:flex-col items-center gap-2 w-full sm:w-auto shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  void handleDownloadIcon();
-                }}
+                onClick={handleDownloadIcon}
                 className="flex-1 sm:w-44 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-white/12 text-xs font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5 text-red-400" />
@@ -306,9 +234,7 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  void handleDownloadBrandSheet();
-                }}
+                onClick={handleDownloadBrandSheet}
                 className="flex-1 sm:w-44 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-white/12 text-xs font-semibold text-zinc-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
               >
                 <FileImage className="w-3.5 h-3.5 text-red-400" />
@@ -325,38 +251,16 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
             </div>
           </div>
 
-          {/* 2. Google ADK Art Director + Nano Banana Artwork Studio */}
-          <section className="rounded-2xl border border-red-500/35 bg-[#0e0c12] p-4 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* 2. AI Brand & Decal Director (Instant Prompt-to-Livery Synthesis) */}
+          <section className="rounded-2xl border border-red-500/35 bg-[#0e0c12] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-red-400 flex items-center gap-1.5">
                 <Wand2 className="w-3.5 h-3.5" />
-                ADK Art Director + Nano Banana Studio
+                AI Brand &amp; 3D Livery Director
               </span>
-
-              <div className="inline-flex items-center rounded-lg bg-zinc-900 border border-white/10 p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setArtQuality("fast")}
-                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                    artQuality === "fast"
-                      ? "bg-red-600 text-white"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Nano Banana Fast
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setArtQuality("hd")}
-                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                    artQuality === "hd"
-                      ? "bg-red-600 text-white"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                >
-                  Nano Banana 2.1 HD
-                </button>
-              </div>
+              <span className="text-[11px] text-zinc-400">
+                1-tap theme synthesis
+              </span>
             </div>
 
             <form onSubmit={handleBrandFormSubmit} className="flex items-center gap-2">
@@ -364,44 +268,26 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
                 type="text"
                 value={brandPrompt}
                 onChange={(e) => setBrandPrompt(e.target.value)}
-                disabled={isGeneratingArt}
-                placeholder="Direct art style (e.g. Synthwave Miami Chrome, Tactical Carbon Gold)…"
-                className="flex-1 min-w-0 bg-zinc-900 border border-white/12 focus:border-red-500 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 outline-none disabled:opacity-60"
+                placeholder="Describe a brand vibe (e.g. Cyber Wolf Midnight, Solar Gold Crown)…"
+                className="flex-1 min-w-0 bg-zinc-900 border border-white/12 focus:border-red-500 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-zinc-500 outline-none"
               />
               <button
                 type="submit"
-                disabled={isGeneratingArt}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:bg-red-700/60 text-xs font-bold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-bold text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                {isGeneratingArt ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Painting…</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Generate Art</span>
-                  </>
-                )}
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Auto-Brand</span>
               </button>
             </form>
-
-            {artError && (
-              <div className="px-3 py-2 rounded-xl border border-red-500/40 bg-red-500/10 text-[11px] text-red-200">
-                {artError}
-              </div>
-            )}
 
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {AI_BRAND_CHIPS.map((chip) => (
                 <button
                   key={chip}
                   type="button"
-                  disabled={isGeneratingArt}
                   onClick={() => {
                     setBrandPrompt(chip);
-                    handleApplyQuickVectorTheme(chip);
+                    handleApplyBrandTheme(chip);
                   }}
                   className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-white/10 hover:border-red-500/40 text-[11px] text-zinc-300 hover:text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                 >
@@ -409,59 +295,6 @@ export const DecalStudioDrawer: React.FC<DecalStudioDrawerProps> = ({
                 </button>
               ))}
             </div>
-
-            {/* Generated Nano Banana 16:9 Key Art Banner + ADK Art Direction Notes */}
-            {(draft.artworkBannerUrl || draft.artworkIconUrl || draft.artStyleNotes) && (
-              <div className="rounded-2xl border border-white/10 bg-[#09090e] p-3 space-y-2.5">
-                {draft.artworkBannerUrl && (
-                  <div className="relative rounded-xl overflow-hidden border border-white/12 aspect-[16/9] bg-zinc-950">
-                    <img
-                      src={draft.artworkBannerUrl}
-                      alt={`${blueprint.title} Nano Banana Key Art`}
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute bottom-2 right-2 flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={handleDownloadKeyArt}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/75 hover:bg-black text-[11px] font-semibold text-white border border-white/15 cursor-pointer"
-                      >
-                        <ImageIcon className="w-3 h-3 text-red-400" />
-                        <span>Save 16:9 Key Art</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateDraft({
-                            artworkIconUrl: undefined,
-                            artworkBannerUrl: undefined,
-                            artStyleNotes: undefined,
-                            artModel: undefined,
-                          })
-                        }
-                        title="Revert to procedural vector crest"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-black/75 hover:bg-red-950 text-[11px] font-semibold text-zinc-300 hover:text-red-200 border border-white/15 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {draft.artStyleNotes && (
-                  <p className="text-[11px] text-zinc-300 leading-relaxed">
-                    <span className="text-red-400 font-semibold">ADK Direction: </span>
-                    {draft.artStyleNotes}
-                  </p>
-                )}
-
-                {adkTrace.length > 0 && (
-                  <div className="text-[10px] font-mono text-zinc-500 truncate">
-                    {adkTrace.join(" · ")}
-                  </div>
-                )}
-              </div>
-            )}
           </section>
 
           {/* 3. Crest / Emblem Symbol Picker (10 Symbols) */}

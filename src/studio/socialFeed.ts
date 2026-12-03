@@ -46,11 +46,11 @@ export interface CreatorProfile {
   avatar: AvatarConfig;
 }
 
-export type GameVisibility = "public" | "unlisted" | "private";
+export type PlayDropVisibility = "public" | "unlisted" | "private";
 
 export interface SocialFeedGame {
   id: string;
-  visibility: GameVisibility;
+  visibility: PlayDropVisibility;
   authorUid: string;
   authorName: string;
   authorHandle: string;
@@ -373,7 +373,7 @@ function docToSocialFeedGame(id: string, data: Record<string, unknown>): SocialF
   const createdAtMs = typeof ts?.toMillis === "function" ? ts.toMillis() : Date.now();
 
   const rawVis = String(data.visibility || "public");
-  const visibility: GameVisibility =
+  const visibility: PlayDropVisibility =
     rawVis === "unlisted" || rawVis === "private" ? rawVis : "public";
 
   return {
@@ -400,7 +400,7 @@ function docToSocialFeedGame(id: string, data: Record<string, unknown>): SocialF
 }
 
 /**
- * Fetches a single published Player One game by ID (`?game=<id>`).
+ * Fetches a single published PlayDrop game by ID (`?drop=<id>` or `?game=<id>`).
  * Supports `public`, `unlisted` (anyone with link), and `private` (creator only).
  */
 export async function fetchPublishedGameById(gameId: string): Promise<SocialFeedGame | null> {
@@ -461,18 +461,18 @@ export function subscribePublishedGamesFeed(
 }
 
 /**
- * Publishes or updates a 3D game to Player One Cloud (`/published_games/{gameId}`)
+ * Publishes or updates a 3D game as a PlayDrop Cloud Drop (`/published_games/{gameId}`)
  * with `public`, `unlisted`, or `private` visibility.
  * Enforces all volumetric and regex constraints from `firebase-blueprint.json`.
  */
 export async function publishGameToFeed(params: {
   game: GameRecord;
   creator: CreatorProfile;
-  visibility?: GameVisibility;
+  visibility?: PlayDropVisibility;
   remixedFrom?: { id: string; title: string; authorHandle: string } | null;
 }): Promise<SocialFeedGame> {
   const { game, creator, remixedFrom } = params;
-  const visibility: GameVisibility =
+  const visibility: PlayDropVisibility =
     params.visibility === "unlisted" || params.visibility === "private"
       ? params.visibility
       : "public";
