@@ -5,6 +5,14 @@ import { MONOLITH_ASCEND_BLUEPRINT, MONOLITH_ASCEND_SOURCE } from "./monolithAsc
 import { CHRONO_LABYRINTH_BLUEPRINT, CHRONO_LABYRINTH_SOURCE } from "./chronoLabyrinth";
 import { PRISM_BREAKER_BLUEPRINT, PRISM_BREAKER_SOURCE } from "./prismBreaker";
 import { METEOR_CANYON_BLUEPRINT, METEOR_CANYON_SOURCE } from "./meteorCanyon";
+import { CORAL_BOULEVARD_BLUEPRINT, CORAL_BOULEVARD_SOURCE } from "./coralBoulevard";
+import { IRON_SECTOR_FPS_BLUEPRINT, IRON_SECTOR_FPS_SOURCE } from "./ironSectorFps";
+import { VELVET_HIGHWAY_BLUEPRINT, VELVET_HIGHWAY_SOURCE } from "./velvetHighway";
+import { AZURE_COVE_BLUEPRINT, AZURE_COVE_SOURCE } from "./azureCove";
+import { SOLSTICE_EXPRESS_BLUEPRINT, SOLSTICE_EXPRESS_SOURCE } from "./solsticeExpress";
+import { SUNSET_CONCRETE_BLUEPRINT, SUNSET_CONCRETE_SOURCE } from "./sunsetConcrete";
+import { VERDANT_DRIFTWOOD_BLUEPRINT, VERDANT_DRIFTWOOD_SOURCE } from "./verdantDriftwood";
+import { BREEZE_PROMENADE_BLUEPRINT, BREEZE_PROMENADE_SOURCE } from "./breezePromenade";
 
 export const SHOWCASE_GAMES: GameRecord[] = [
   {
@@ -13,7 +21,71 @@ export const SHOWCASE_GAMES: GameRecord[] = [
     source: SOLARIS_DRIFT_SOURCE,
     bestScore: 0,
     isShowcase: true,
-    createdAt: 1730000006000,
+    createdAt: 1730000014000,
+  },
+  {
+    id: "showcase-coral-boulevard",
+    blueprint: CORAL_BOULEVARD_BLUEPRINT,
+    source: CORAL_BOULEVARD_SOURCE,
+    bestScore: 0,
+    isShowcase: true,
+    createdAt: 1730000013000,
+  },
+  {
+    id: "showcase-iron-sector-fps",
+    blueprint: IRON_SECTOR_FPS_BLUEPRINT,
+    source: IRON_SECTOR_FPS_SOURCE,
+    bestScore: 0,
+    isShowcase: true,
+    createdAt: 1730000012000,
+  },
+  {
+    id: "showcase-velvet-highway",
+    blueprint: VELVET_HIGHWAY_BLUEPRINT,
+    source: VELVET_HIGHWAY_SOURCE,
+    bestScore: 0,
+    isShowcase: true,
+    createdAt: 1730000011000,
+  },
+  {
+    id: "showcase-azure-cove",
+    blueprint: AZURE_COVE_BLUEPRINT,
+    source: AZURE_COVE_SOURCE,
+    bestScore: 0,
+    isShowcase: true,
+    createdAt: 1730000010000,
+  },
+  {
+    id: "showcase-solstice-express",
+    blueprint: SOLSTICE_EXPRESS_BLUEPRINT,
+    source: SOLSTICE_EXPRESS_SOURCE,
+    bestScore: 0,
+    isShowcase: true,
+    createdAt: 1730000009000,
+  },
+  {
+    id: "showcase-sunset-concrete",
+    blueprint: SUNSET_CONCRETE_BLUEPRINT,
+    source: SUNSET_CONCRETE_SOURCE,
+    bestScore: 0,
+    isShowcase: true,
+    createdAt: 1730000008000,
+  },
+  {
+    id: "showcase-verdant-driftwood",
+    blueprint: VERDANT_DRIFTWOOD_BLUEPRINT,
+    source: VERDANT_DRIFTWOOD_SOURCE,
+    bestScore: 0,
+    isShowcase: true,
+    createdAt: 1730000007000,
+  },
+  {
+    id: "showcase-breeze-promenade",
+    blueprint: BREEZE_PROMENADE_BLUEPRINT,
+    source: BREEZE_PROMENADE_SOURCE,
+    bestScore: 0,
+    isShowcase: true,
+    createdAt: 1730000006500,
   },
   {
     id: "showcase-aether-vanguard",
@@ -63,33 +135,33 @@ export const GENRE_META: Record<
 > = {
   racer: {
     label: "Hover Racer",
-    shortDesc: "High-speed anti-gravity track weaving & boost gates",
-    samplePrompt: "a crimson solar hydrofoil racing through volcanic basalt sea arches",
+    shortDesc: "Curved canyon viaducts, rival AI pods & plasma boost gates",
+    samplePrompt: "a crimson twin-nacelle hover-pod racing rival pods across a golden sandstone viaduct",
   },
   shooter: {
-    label: "Starfighter",
-    shortDesc: "3D aerial combat, plasma cannons & enemy formations",
-    samplePrompt: "a clockwork brass sky-glider battling obsidian storm drones above cloud spires",
+    label: "Sky Armada",
+    shortDesc: "Floating sky islands, volumetric cloud seas & 6-DOF aerial combat",
+    samplePrompt: "an ivory sky-fighter weaving through floating islands above a sunlit cloud sea",
   },
   platformer: {
-    label: "3D Platformer",
-    shortDesc: "Floating islands, double-jump physics & air-dash courses",
-    samplePrompt: "an origami crane spirit leaping across floating glowing lantern pagodas",
+    label: "Wind Glider",
+    shortDesc: "Sculpted waterfalls, wildflower meadows & thermal wind-gliding",
+    samplePrompt: "an emerald wind-glider soaring past canyon waterfalls and wildflower meadows",
   },
   maze: {
-    label: "3D Labyrinth",
-    shortDesc: "Architectural corridors, overcharge orbs & patrolling wardens",
-    samplePrompt: "a luminous glass beetle navigating an ancient sunken marble aqueduct",
+    label: "Arcane Arena",
+    shortDesc: "Live turf rune-painting, rotating bronze astrolabes & spell reactions",
+    samplePrompt: "a twilight temple courtyard with a giant bronze astrolabe and fire-frost spell combos",
   },
   arena: {
-    label: "Prism Arena",
-    shortDesc: "Kinetic 3D paddle table, crystal fortresses & overdrive shots",
-    samplePrompt: "a magnetic brushed-copper deflector shattering floating obsidian ice monoliths",
+    label: "Blade Colosseum",
+    shortDesc: "3-hit melee blade combos, timed golden parries & crystal monoliths",
+    samplePrompt: "a twilight crystal colosseum over mirror water with golden parry shockwaves",
   },
   dodger: {
-    label: "Meteor Survival",
-    shortDesc: "Open plateau dodging, impact telegraphs & near-miss combos",
-    samplePrompt: "a snow-fox automaton weaving between falling crystalline comets on a glacier ridge",
+    label: "Coastal Voyage",
+    shortDesc: "Gerstner ocean waves, island lighthouses, fireflies & lightning squalls",
+    samplePrompt: "a wooden coastal boat carving turquoise ocean waves toward a twilight island lighthouse",
   },
 };
 

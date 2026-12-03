@@ -201,6 +201,16 @@ export interface InputState3D {
   right: boolean;
   up: boolean;
   down: boolean;
+  /** Proportional horizontal movement/steering axis (-1 left .. +1 right) from analog joystick, gyroscope, gamepad, or keyboard */
+  moveX: number;
+  /** Proportional vertical throttle/forward axis (-1 down/back .. +1 up/forward) from analog joystick, gamepad, or keyboard */
+  moveY: number;
+  /** Frame-delta camera/aim horizontal look impulse (-1 .. +1) from right-thumb touch drag or right gamepad stick */
+  lookX: number;
+  /** Frame-delta camera/aim vertical look impulse (-1 .. +1) from right-thumb touch drag or right gamepad stick */
+  lookY: number;
+  /** True while device gyroscope tilt-axis steering is active */
+  gyroActive: boolean;
   action: boolean;
   actionPressed: boolean;
   special: boolean;
@@ -246,7 +256,287 @@ export type SfxName3D =
   | "dash"
   | "win"
   | "gameover"
-  | "click";
+  | "click"
+  | "firework"
+  | "splash"
+  | "chime"
+  | "grind"
+  | "reload";
+
+export type SoundscapePresetId =
+  | "none"
+  | "ocean-surf"
+  | "jungle-breeze"
+  | "rain-squall"
+  | "night-crickets"
+  | "orbital-hum"
+  | "city-dusk";
+
+export type PostFxGradeId =
+  | "crisp"
+  | "golden-cinema"
+  | "painterly-anime"
+  | "twilight-bloom"
+  | "retro-warmth";
+
+export interface PostFxConfig {
+  grade?: PostFxGradeId;
+  bloomStrength?: number;
+  vignette?: number;
+  chromaticAberration?: number;
+  saturation?: number;
+  warmth?: number;
+}
+
+export interface PostFxKit {
+  configure(config: PostFxConfig): void;
+  pulseChromatic(amount?: number, duration?: number): void;
+  getGrade(): PostFxGradeId;
+  reset(): void;
+}
+
+export type SurfaceShaderPreset =
+  | "energy-forcefield"
+  | "hologram"
+  | "lava-flow"
+  | "crystal-refraction"
+  | "iridescent-chrome";
+
+export interface ShaderWaterHandle {
+  mesh: THREE.Mesh;
+  waterLevel: number;
+  heightAt(x: number, z: number, elapsed?: number): number;
+  setParams(opts: {
+    deepColor?: string | number;
+    shallowColor?: string | number;
+    foamColor?: string | number;
+    waveHeight?: number;
+    waveSpeed?: number;
+  }): void;
+  update(dt: number, elapsed?: number): void;
+  dispose(): void;
+}
+
+export interface VolumetricSkyHandle {
+  mesh: THREE.Mesh;
+  setTimeOfDay(hours0to24: number): void;
+  setParams(opts: {
+    topColor?: string | number;
+    horizonColor?: string | number;
+    sunColor?: string | number;
+    cloudDensity?: number;
+    starIntensity?: number;
+    auroraIntensity?: number;
+  }): void;
+  update(dt: number): void;
+  dispose(): void;
+}
+
+export type InstancedBiomeKind =
+  | "grass-meadow"
+  | "wildflowers"
+  | "alpine-pines"
+  | "tropical-palms"
+  | "basalt-rocks"
+  | "crystal-spires"
+  | "city-towers";
+
+export interface InstancedBiomeHandle {
+  group: THREE.Group;
+  count: number;
+  setWind(strength: number, speed?: number): void;
+  update(dt: number): void;
+  dispose(): void;
+}
+
+export interface FestivalRigHandle {
+  group: THREE.Group;
+  fireflies: Array<{ pos: THREE.Vector3; caught: boolean; phase: number }>;
+  launchFirework(origin?: THREE.Vector3, colorHex?: string | number): void;
+  checkCatchFirefly(playerPos: THREE.Vector3, radius?: number): number;
+  update(dt: number, focusPos?: THREE.Vector3): void;
+  dispose(): void;
+}
+
+export interface ShaderWorldKit {
+  createShaderWater(opts?: {
+    size?: number;
+    segments?: number;
+    waterLevel?: number;
+    deepColor?: string | number;
+    shallowColor?: string | number;
+    foamColor?: string | number;
+    waveHeight?: number;
+    waveSpeed?: number;
+  }): ShaderWaterHandle;
+  createVolumetricSky(opts?: {
+    radius?: number;
+    timeOfDay?: number;
+    cloudDensity?: number;
+    starIntensity?: number;
+    auroraIntensity?: number;
+    topColor?: string | number;
+    horizonColor?: string | number;
+    sunColor?: string | number;
+  }): VolumetricSkyHandle;
+  createSurfaceShader(
+    preset: SurfaceShaderPreset,
+    opts?: {
+      primaryColor?: string | number;
+      accentColor?: string | number;
+      speed?: number;
+      opacity?: number;
+    }
+  ): THREE.ShaderMaterial;
+  createInstancedBiome(opts: {
+    kind: InstancedBiomeKind;
+    count?: number;
+    radius?: number;
+    innerClearRadius?: number;
+    heightAt?: (x: number, z: number) => number;
+    primaryColor?: string | number;
+    accentColor?: string | number;
+    seed?: number;
+    windStrength?: number;
+  }): InstancedBiomeHandle;
+  createFestivalRig(opts?: {
+    radius?: number;
+    lanternCount?: number;
+    fireflyCount?: number;
+    autoFireworks?: boolean;
+    fireworkInterval?: number;
+    heightAt?: (x: number, z: number) => number;
+    accentColor?: string | number;
+    onFireworkBurst?: (pos: THREE.Vector3) => void;
+  }): FestivalRigHandle;
+  updateAll(dt: number, focusPos?: THREE.Vector3): void;
+  disposeAll(): void;
+}
+
+export interface MotionTrailHandle {
+  mesh: THREE.Mesh;
+  push(position: THREE.Vector3): void;
+  setColor(hex: string | number): void;
+  clear(): void;
+  dispose(): void;
+}
+
+export type GpuParticleFieldKind =
+  | "embers"
+  | "snow"
+  | "warp-stars"
+  | "fireflies"
+  | "petals"
+  | "plasma-sparks";
+
+export interface GpuParticleFieldHandle {
+  points: THREE.Points;
+  setParams(opts: { speed?: number; size?: number; color?: string | number }): void;
+  update(dt: number, focusPos?: THREE.Vector3): void;
+  dispose(): void;
+}
+
+export interface VfxKit {
+  createMotionTrail(opts?: {
+    maxPoints?: number;
+    width?: number;
+    color?: string | number;
+    opacity?: number;
+  }): MotionTrailHandle;
+  createGpuParticleField(opts?: {
+    kind?: GpuParticleFieldKind;
+    count?: number;
+    spread?: number;
+    height?: number;
+    color?: string | number;
+    speed?: number;
+    size?: number;
+  }): GpuParticleFieldHandle;
+  updateAll(dt: number, focusPos?: THREE.Vector3): void;
+  disposeAll(): void;
+}
+
+export interface MotionHandle {
+  pause(): void;
+  play(): void;
+  cancel(): void;
+}
+
+export interface MotionStudioKit {
+  spring(
+    target: Record<string, unknown> | THREE.Object3D,
+    props: Record<string, unknown>,
+    opts?: { mass?: number; stiffness?: number; damping?: number; velocity?: number; delay?: number; onComplete?: () => void }
+  ): MotionHandle;
+  tween(
+    target: Record<string, unknown> | THREE.Object3D,
+    props: Record<string, unknown>,
+    opts?: { duration?: number; ease?: string; delay?: number; loop?: boolean | number; alternate?: boolean; onComplete?: () => void }
+  ): MotionHandle;
+  popIn(obj: THREE.Object3D, delayMs?: number, targetScale?: number): MotionHandle;
+  squashLanding(obj: THREE.Object3D, intensity?: number): MotionHandle;
+  cameraSweep(
+    fromPos: THREE.Vector3,
+    toPos: THREE.Vector3,
+    lookTarget: THREE.Vector3,
+    durationMs?: number,
+    onComplete?: () => void
+  ): MotionHandle;
+  pulseEmissive(material: THREE.MeshStandardMaterial, peakIntensity?: number, durationMs?: number): MotionHandle;
+  staggerReveal(objects: THREE.Object3D[], staggerMs?: number): MotionHandle[];
+  disposeAll(): void;
+}
+
+export type AnimatorClipType =
+  | "hoverBob"
+  | "wheelSpin"
+  | "bipedStride"
+  | "orbitHalo"
+  | "wingFlap"
+  | "portalPulse"
+  | "beaconSpin";
+
+export interface ProceduralAnimatorKit {
+  attach(
+    target: THREE.Object3D,
+    clip: AnimatorClipType,
+    opts?: { amplitude?: number; speed?: number; axis?: "x" | "y" | "z"; phase?: number }
+  ): () => void;
+  update(dt: number, speedFactor?: number): void;
+  clear(): void;
+}
+
+export interface HoverSpringRigBehavior {
+  height: number;
+  vy: number;
+  pitch: number;
+  roll: number;
+  step(
+    dt: number,
+    targetHeight: number,
+    steerInput: number,
+    accelInput: number,
+    speed01?: number
+  ): { height: number; y: number; pitch: number; roll: number; bank: number };
+  update(
+    dt: number,
+    targetHeight: number,
+    steerInput: number,
+    accelInput: number,
+    speed01?: number
+  ): { height: number; y: number; pitch: number; roll: number; bank: number };
+  impulse(vyImpulse: number): void;
+  reset(height?: number): void;
+}
+
+export interface KnockbackSolverBehavior {
+  vx: number;
+  vz: number;
+  invulnTimer: number;
+  apply(dirX: number, dirZ: number, force: number, invulnSeconds?: number): boolean;
+  step(dt: number): { dx: number; dz: number; invulnerable: boolean };
+  reset(): void;
+}
 
 export interface LightingPreset {
   id: LightingPresetId;
@@ -583,6 +873,7 @@ export interface BoatControllerBehavior {
   heading: number;
   speed: number;
   rudder: number;
+  boostEnergy: number;
   step(
     dt: number,
     elapsed: number,
@@ -601,7 +892,9 @@ export interface BoatControllerBehavior {
     pitch: number;
     roll: number;
     wakeStrength: number;
+    boostEnergy: number;
   };
+  update?: BoatControllerBehavior["step"];
   reset(x?: number, z?: number, heading?: number): void;
 }
 
@@ -684,6 +977,202 @@ export interface StudioBehaviors {
     silhouetteCount?: number;
     includeHorizonRing?: boolean;
   }): THREE.Group;
+  createHoverSpringRig(opts?: {
+    restHeight?: number;
+    stiffness?: number;
+    damping?: number;
+    maxBank?: number;
+    maxPitch?: number;
+  }): HoverSpringRigBehavior;
+  createKnockbackSolver(opts?: {
+    drag?: number;
+  }): KnockbackSolverBehavior;
+}
+
+export type SpellElement = "fire" | "frost" | "lightning";
+
+export interface SpellReactionEvent {
+  reaction: "steam-burst" | "superconduct" | "overload";
+  position: THREE.Vector3;
+  bonusMultiplier: number;
+}
+
+export interface CloudSeaHandle {
+  mesh: THREE.Mesh;
+  setSpeed(speed: number): void;
+  dispose(): void;
+}
+
+export interface FloatingIslandsHandle {
+  group: THREE.Group;
+  islands: Array<{ center: THREE.Vector3; radius: number; group: THREE.Group }>;
+  dispose(): void;
+}
+
+export interface BoidFlockHandle {
+  mesh: THREE.InstancedMesh;
+  setTarget(target: THREE.Vector3): void;
+  dispose(): void;
+}
+
+export interface SurfacePaintGridHandle {
+  mesh: THREE.Mesh;
+  paintSplash(x: number, z: number, radiusWorld: number, colorHex: string): void;
+  sampleColorAt(x: number, z: number): string | null;
+  getCoverageRatio(colorHex?: string): number;
+  clear(): void;
+  dispose(): void;
+}
+
+export interface SpellSystemHandle {
+  cast(
+    origin: THREE.Vector3,
+    direction: THREE.Vector3,
+    element: SpellElement,
+    opts?: { speed?: number; owner?: "player" | "enemy"; life?: number }
+  ): void;
+  checkHits(
+    targets: Array<{ position: THREE.Vector3; radius: number; primedElement?: SpellElement | null }>,
+    ownerFilter?: "player" | "enemy"
+  ): Array<{ targetIndex: number; element: SpellElement; reaction: SpellReactionEvent | null }>;
+  clear(): void;
+  dispose(): void;
+}
+
+export interface ComboParryController {
+  getState(): { comboStep: number; isAttacking: boolean; isParrying: boolean; swingArc: number };
+  update(
+    dt: number,
+    input: InputState3D
+  ): { struck: boolean; comboStep: number; isFinisher: boolean; parryStarted: boolean };
+  tryParryIncoming(): boolean;
+  reset(): void;
+}
+
+export interface AirshipFlightController {
+  state: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    roll: number;
+    speed: number;
+    energy: number;
+  };
+  update(dt: number, input: InputState3D, thermalLift?: number): AirshipFlightController["state"];
+  reset(x?: number, y?: number, z?: number): void;
+}
+
+export interface PodRaceAIHandle {
+  update(dt: number, playerSpeed: number, playerX: number): void;
+  getPositions(): THREE.Vector3[];
+  reset(): void;
+}
+
+export interface PhyllotaxisFloraHandle {
+  group: THREE.Group;
+  count: number;
+  dispose(): void;
+}
+
+export interface StormLightningHandle {
+  triggerBolt(originX?: number, originZ?: number): void;
+  dispose(): void;
+}
+
+export interface AstrolabeMechanismHandle {
+  group: THREE.Group;
+  pulseSpeed(mult: number): void;
+  dispose(): void;
+}
+
+export interface AwesomeSystemsKit {
+  createCloudSea(opts?: {
+    size?: number;
+    yLevel?: number;
+    sunColor?: string | number;
+    cloudColor?: string | number;
+    shadowColor?: string | number;
+    speed?: number;
+  }): CloudSeaHandle;
+  createFloatingIslands(opts?: {
+    count?: number;
+    radius?: number;
+    minY?: number;
+    maxY?: number;
+    grassColor?: string | number;
+    rockColor?: string | number;
+    seed?: number;
+  }): FloatingIslandsHandle;
+  createBoidFlock(opts?: {
+    count?: number;
+    radius?: number;
+    altitude?: number;
+    color?: string | number;
+    speed?: number;
+  }): BoidFlockHandle;
+  createSurfacePaintGrid(opts?: {
+    size?: number;
+    resolution?: number;
+    baseColor?: string;
+    yLevel?: number;
+  }): SurfacePaintGridHandle;
+  createSpellSystem(opts?: {
+    maxSpells?: number;
+    onReaction?: (evt: SpellReactionEvent) => void;
+  }): SpellSystemHandle;
+  createComboParryController(opts?: {
+    comboWindow?: number;
+    attackDuration?: number;
+    parryWindow?: number;
+    parryCooldown?: number;
+  }): ComboParryController;
+  createAirshipFlightController(opts?: {
+    cruiseSpeed?: number;
+    boostSpeed?: number;
+    turnRate?: number;
+    climbRate?: number;
+    minY?: number;
+    maxY?: number;
+    boundsRadius?: number;
+  }): AirshipFlightController;
+  createPodRaceAI(opts: {
+    racers: Array<{
+      mesh: THREE.Object3D;
+      laneOffset: number;
+      baseSpeed: number;
+      zStart: number;
+    }>;
+    roadWidth?: number;
+    loopLength?: number;
+    curveX: (z: number) => number;
+    elevationY: (z: number) => number;
+    tangentAngle: (z: number) => number;
+  }): PodRaceAIHandle;
+  createPhyllotaxisFlora(opts?: {
+    count?: number;
+    radius?: number;
+    innerClearRadius?: number;
+    heightAt?: (x: number, z: number) => number;
+    petalColors?: string[];
+    stemColor?: string;
+    windStrength?: number;
+  }): PhyllotaxisFloraHandle;
+  createStormLightning(opts?: {
+    radius?: number;
+    interval?: number;
+    boltColor?: string | number;
+    onFlash?: () => void;
+  }): StormLightningHandle;
+  createAstrolabeMechanism(opts?: {
+    radius?: number;
+    bronzeColor?: string | number;
+    glowColor?: string | number;
+    yLevel?: number;
+  }): AstrolabeMechanismHandle;
+  updateAll(dt: number, focusPos?: THREE.Vector3): void;
+  disposeAll(): void;
 }
 
 export interface StudioKit {
@@ -738,18 +1227,29 @@ export interface StudioKit {
   };
   worldCraft: WorldCraftKit;
   behaviors: StudioBehaviors;
+  shaders: ShaderWorldKit;
+  vfx: VfxKit;
+  postFx: PostFxKit;
+  motion: MotionStudioKit;
+  animator: ProceduralAnimatorKit;
+  systems: AwesomeSystemsKit;
   createContactShadow(radius?: number): THREE.Mesh;
   hitStop(seconds?: number): void;
   particles: {
     burst(position: THREE.Vector3, colorHex?: string | number, count?: number, speed?: number): void;
     ring(position: THREE.Vector3, colorHex?: string | number, maxScale?: number): void;
     update(dt: number): void;
+    beginFrame?(): void;
+    stepIfIdle?(dt: number): void;
     clear(): void;
   };
   audio: {
     play(name: SfxName3D): void;
     setMuted(muted: boolean): void;
     isMuted(): boolean;
+    setSoundscape(preset: SoundscapePresetId, volume?: number): void;
+    setEngineRpm(rpm01: number): void;
+    stopAmbience(): void;
   };
   cameraRig: {
     follow(
@@ -759,6 +1259,29 @@ export interface StudioKit {
       dt: number,
       smooth?: number,
       bankAngle?: number
+    ): void;
+    chaseDrift(
+      targetPos: THREE.Vector3,
+      heading: number,
+      speed01: number,
+      steer: number,
+      dt: number,
+      opts?: { distance?: number; height?: number; baseFov?: number; boostFov?: number }
+    ): void;
+    tacticalFps(
+      eyePos: THREE.Vector3,
+      yaw: number,
+      pitch: number,
+      bobOffset: number,
+      recoil: number,
+      dt: number
+    ): void;
+    isometricAction(
+      targetPos: THREE.Vector3,
+      velX: number,
+      velZ: number,
+      dt: number,
+      opts?: { height?: number; backOffset?: number }
     ): void;
     orbitAttract(
       center: THREE.Vector3,

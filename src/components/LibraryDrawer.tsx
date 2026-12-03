@@ -141,7 +141,7 @@ export const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
           <div>
             <h2 className="font-display text-xl font-bold text-white">My 3D Games</h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Your generated Three.js games and studio templates.
+              Your custom 3D worlds and featured studio games.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -172,7 +172,7 @@ export const LibraryDrawer: React.FC<LibraryDrawerProps> = ({
               [
                 { id: "library", label: "My Games" },
                 { id: "social", label: "Community" },
-                { id: "publish", label: "SDK, MCP & Library" },
+                { id: "publish", label: "Share & Export" },
               ] as const
             ).map((t) => (
               <button

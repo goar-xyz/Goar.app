@@ -10,6 +10,11 @@ import type {
   WeatherMode,
   WorldCraftKit,
 } from "./types";
+import {
+  getContainerMaps,
+  getRoadAsphaltMaps,
+  getShipyardConcreteMaps,
+} from "./proceduralTextures";
 
 /**
  * StarKnightt World-Craft Engine Module
@@ -495,45 +500,55 @@ export function createWorldCraftKit(params: {
     const accentHex = opts.accentHex ?? (style === "railway" ? "#f59e0b" : "#ef4444");
     const includeLamps = opts.includeLamps ?? true;
 
-    const curveX = (z: number) =>
-      Math.sin(z * 0.017) * curveAmp + Math.cos(z * 0.0085) * (curveAmp * 0.45);
-    const elevationY = (z: number) =>
+    let activeScrollZ = 0;
+
+    const rawCurveX = (wz: number) =>
+      Math.sin(wz * 0.017) * curveAmp + Math.cos(wz * 0.0085) * (curveAmp * 0.45);
+    const rawElevationY = (wz: number) =>
       style === "coastal-boulevard"
-        ? 0.25 + Math.sin(z * 0.012) * 0.35
-        : Math.sin(z * 0.014) * 1.45 + Math.cos(z * 0.009) * 0.85;
-    const tangentAngle = (z: number) => {
-      const dx = curveX(z - 1.5) - curveX(z + 1.5);
+        ? 0.25 + Math.sin(wz * 0.012) * 0.35
+        : Math.sin(wz * 0.014) * 1.45 + Math.cos(wz * 0.009) * 0.85;
+
+    const curveX = (localZ: number) => rawCurveX(localZ + activeScrollZ);
+    const elevationY = (localZ: number) => rawElevationY(localZ + activeScrollZ);
+    const tangentAngle = (localZ: number) => {
+      const dx = curveX(localZ - 1.5) - curveX(localZ + 1.5);
       return Math.atan2(-dx, 3.0);
     };
 
     const group = new THREE.Group();
     group.name = "worldCraftRoad";
 
-    const roadGeo = new THREE.PlaneGeometry(width, length, 4, segments);
+    const roadGeo = new THREE.PlaneGeometry(width, length, 6, segments);
     roadGeo.rotateX(-Math.PI / 2);
+    const roadMaps = getRoadAsphaltMaps(style);
     const roadMat = new THREE.MeshStandardMaterial({
-      color: style === "railway" ? "#3b352f" : "#181920",
-      roughness: style === "railway" ? 0.92 : 0.78,
-      metalness: 0.08,
+      color: roadMaps ? "#ffffff" : style === "railway" ? "#3b352f" : "#181920",
+      map: roadMaps?.map ?? null,
+      roughnessMap: roadMaps?.roughnessMap ?? null,
+      bumpMap: roadMaps?.bumpMap ?? null,
+      bumpScale: style === "railway" ? 0.14 : 0.05,
+      roughness: style === "highway" ? 0.52 : style === "railway" ? 0.92 : 0.72,
+      metalness: style === "highway" ? 0.18 : 0.06,
     });
     const roadMesh = new THREE.Mesh(roadGeo, roadMat);
     roadMesh.receiveShadow = !isSoftwareGl;
     roadMesh.frustumCulled = false;
     group.add(roadMesh);
 
-    // Center dash / rail markers via InstancedMesh (zero GC during endless scroll!)
+    // Center sleepers (for railway) or subtle highway reflector cat's-eyes (zero tacky neon blocks on coastal roads!)
     const markerCount = Math.floor(length / 7);
     const markerGeo =
       style === "railway"
-        ? new THREE.BoxGeometry(width * 0.72, 0.14, 0.42)
-        : new THREE.BoxGeometry(0.28, 0.06, 2.8);
+        ? new THREE.BoxGeometry(width * 0.62, 0.16, 0.44)
+        : new THREE.BoxGeometry(0.18, 0.05, 0.55);
     const markerMat =
       style === "railway"
-        ? new THREE.MeshStandardMaterial({ color: "#5c4028", roughness: 0.9 })
+        ? new THREE.MeshStandardMaterial({ color: "#4e3422", roughness: 0.92 })
         : new THREE.MeshStandardMaterial({
-            color: accentHex,
-            emissive: accentHex,
-            emissiveIntensity: 1.8,
+            color: "#fef3c7",
+            emissive: style === "coastal-boulevard" ? "#fbbf24" : accentHex,
+            emissiveIntensity: style === "coastal-boulevard" ? 1.15 : 1.8,
             roughness: 0.25,
           });
     const markerInst = new THREE.InstancedMesh(markerGeo, markerMat, markerCount);
@@ -541,15 +556,22 @@ export function createWorldCraftKit(params: {
     markerInst.frustumCulled = false;
     group.add(markerInst);
 
-    // Glowing edge rails (steel rails for railway, edge strips for highway/boulevard)
-    const edgeGeo = new THREE.BoxGeometry(style === "railway" ? 0.18 : 0.22, 0.12, length / segments + 0.35);
+    // Edge curbs / steel railway rails / brushed highway guardrails
+    const edgeGeo =
+      style === "railway"
+        ? new THREE.BoxGeometry(0.16, 0.18, length / segments + 0.35)
+        : style === "coastal-boulevard"
+        ? new THREE.BoxGeometry(0.45, 0.22, length / segments + 0.35)
+        : new THREE.BoxGeometry(0.24, 0.52, length / segments + 0.35);
     const edgeMat =
       style === "railway"
-        ? new THREE.MeshStandardMaterial({ color: "#e4e4e7", metalness: 0.9, roughness: 0.22 })
+        ? new THREE.MeshStandardMaterial({ color: "#e4e4e7", metalness: 0.92, roughness: 0.2 })
+        : style === "coastal-boulevard"
+        ? new THREE.MeshStandardMaterial({ color: "#ded6c8", roughness: 0.78, metalness: 0.05 })
         : new THREE.MeshStandardMaterial({
-            color: style === "coastal-boulevard" ? "#f59e0b" : "#f8fafc",
-            emissive: style === "coastal-boulevard" ? "#f59e0b" : "#38bdf8",
-            emissiveIntensity: 1.25,
+            color: "#cbd5e1",
+            metalness: 0.78,
+            roughness: 0.32,
           });
     const edgeCount = segments * 2;
     const edgeInst = new THREE.InstancedMesh(edgeGeo, edgeMat, edgeCount);
@@ -557,30 +579,47 @@ export function createWorldCraftKit(params: {
     edgeInst.frustumCulled = false;
     group.add(edgeInst);
 
-    // Optional roadside glowing streetlamps / signal posts
+    // Architectural roadside streetlamps with warm glowing glass lanterns & soft downward light halos
     const lampCount = includeLamps ? Math.floor(length / 18) * 2 : 0;
     let poleInst: THREE.InstancedMesh | null = null;
     let bulbInst: THREE.InstancedMesh | null = null;
+    let haloInst: THREE.InstancedMesh | null = null;
     if (lampCount > 0) {
       poleInst = new THREE.InstancedMesh(
-        new THREE.CylinderGeometry(0.11, 0.15, 6.2, 6),
-        new THREE.MeshStandardMaterial({ color: "#27272a", metalness: 0.75, roughness: 0.35 }),
+        new THREE.CylinderGeometry(0.09, 0.14, 6.6, 8),
+        new THREE.MeshStandardMaterial({ color: "#1e2430", metalness: 0.82, roughness: 0.28 }),
         lampCount
       );
       bulbInst = new THREE.InstancedMesh(
-        new THREE.BoxGeometry(1.15, 0.18, 0.35),
+        style === "coastal-boulevard"
+          ? new THREE.SphereGeometry(0.32, 10, 10)
+          : new THREE.BoxGeometry(1.1, 0.16, 0.32),
         new THREE.MeshStandardMaterial({
-          color: "#fef08a",
-          emissive: style === "highway" ? "#f59e0b" : accentHex,
-          emissiveIntensity: 2.6,
+          color: "#fff7ed",
+          emissive: style === "highway" ? "#fbbf24" : "#fde68a",
+          emissiveIntensity: 3.0,
+        }),
+        lampCount
+      );
+      haloInst = new THREE.InstancedMesh(
+        new THREE.ConeGeometry(2.4, 5.8, 10, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: style === "highway" ? "#f59e0b" : "#fde68a",
+          transparent: true,
+          opacity: style === "highway" ? 0.09 : 0.06,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
         }),
         lampCount
       );
       poleInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       bulbInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      haloInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       poleInst.frustumCulled = false;
       bulbInst.frustumCulled = false;
-      group.add(poleInst, bulbInst);
+      haloInst.frustumCulled = false;
+      group.add(poleInst, bulbInst, haloInst);
     }
 
     const posAttr = roadGeo.attributes.position as THREE.BufferAttribute;
@@ -593,39 +632,52 @@ export function createWorldCraftKit(params: {
     const dummy = new THREE.Object3D();
 
     const update = (scrollZ: number) => {
-      // Morph ribbon vertices smoothly around scrollZ (road extends ahead toward -Z)
-      const zCenter = scrollZ - length * 0.35;
+      activeScrollZ = scrollZ;
+
+      // Scroll road PBR texture UVs smoothly in sync with world travel!
+      if (roadMaps) {
+        const uvShift = -(scrollZ / length) * 16;
+        roadMaps.map.offset.y = uvShift;
+        if (roadMaps.roughnessMap) roadMaps.roughnessMap.offset.y = uvShift;
+        if (roadMaps.bumpMap) roadMaps.bumpMap.offset.y = uvShift;
+      }
+
+      // Keep road ribbon permanently anchored around z = 0 (+length*0.15 behind hero to -length*0.85 ahead)
+      const zLocalCenter = -length * 0.35;
       for (let i = 0; i < posAttr.count; i++) {
-        const wz = zCenter + origZ[i];
-        posAttr.setXYZ(i, origX[i] + curveX(wz), elevationY(wz), wz);
+        const localZ = zLocalCenter + origZ[i];
+        const wz = localZ + activeScrollZ;
+        posAttr.setXYZ(i, origX[i] + rawCurveX(wz), rawElevationY(wz), localZ);
       }
       posAttr.needsUpdate = true;
       roadGeo.computeVertexNormals();
 
-      // Snap lane dashes / railroad ties to exact world Z intervals
+      // Snap cat's-eye reflectors / railroad ties to world Z intervals mapped back into camera-local Z
       const spacing = 7;
-      const baseIndex = Math.floor((scrollZ + length * 0.15) / spacing);
+      const baseIndex = Math.floor((activeScrollZ + length * 0.15) / spacing);
       for (let i = 0; i < markerCount; i++) {
         const wz = (baseIndex - i) * spacing;
-        dummy.position.set(curveX(wz), elevationY(wz) + 0.08, wz);
-        dummy.rotation.set(0, tangentAngle(wz), 0);
+        const localZ = wz - activeScrollZ;
+        dummy.position.set(rawCurveX(wz), rawElevationY(wz) + 0.06, localZ);
+        dummy.rotation.set(0, tangentAngle(localZ), 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         markerInst.setMatrixAt(i, dummy.matrix);
       }
       markerInst.instanceMatrix.needsUpdate = true;
 
-      // Twin edge strips or steel railway rails
+      // Twin edge strips or steel railway rails anchored in camera-local Z
       const railHalf = style === "railway" ? 1.25 : width * 0.47;
       const segLen = length / segments;
       let ei = 0;
       for (let s = 0; s < segments; s++) {
-        const wz = scrollZ + length * 0.15 - s * segLen;
-        const cx = curveX(wz);
-        const cy = elevationY(wz) + 0.1;
-        const ang = tangentAngle(wz);
+        const localZ = length * 0.15 - s * segLen;
+        const wz = localZ + activeScrollZ;
+        const cx = rawCurveX(wz);
+        const cy = rawElevationY(wz) + 0.1;
+        const ang = tangentAngle(localZ);
         for (const side of [-1, 1]) {
-          dummy.position.set(cx + side * railHalf, cy, wz);
+          dummy.position.set(cx + side * railHalf, cy, localZ);
           dummy.rotation.set(0, ang, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
@@ -634,33 +686,41 @@ export function createWorldCraftKit(params: {
       }
       edgeInst.instanceMatrix.needsUpdate = true;
 
-      // Roadside lamps
+      // Roadside lamps snapped to world Z intervals mapped into camera-local Z
       if (poleInst && bulbInst) {
         const lampStep = 18;
-        const lampBase = Math.floor((scrollZ + length * 0.15) / lampStep);
+        const lampBase = Math.floor((activeScrollZ + length * 0.15) / lampStep);
         let li = 0;
         const pairs = Math.floor(lampCount / 2);
         for (let i = 0; i < pairs; i++) {
           const wz = (lampBase - i) * lampStep;
-          const cx = curveX(wz);
-          const cy = elevationY(wz);
-          const ang = tangentAngle(wz);
+          const localZ = wz - activeScrollZ;
+          const cx = rawCurveX(wz);
+          const cy = rawElevationY(wz);
+          const ang = tangentAngle(localZ);
           for (const side of [-1, 1]) {
             const ox = side * (width * 0.56);
-            dummy.position.set(cx + ox, cy + 3.1, wz);
+            dummy.position.set(cx + ox, cy + 3.1, localZ);
             dummy.rotation.set(0, ang, 0);
             dummy.scale.set(1, 1, 1);
             dummy.updateMatrix();
             poleInst.setMatrixAt(li, dummy.matrix);
 
-            dummy.position.set(cx + ox - side * 0.5, cy + 6.1, wz);
+            dummy.position.set(cx + ox - side * 0.45, cy + 6.35, localZ);
             dummy.updateMatrix();
             bulbInst.setMatrixAt(li, dummy.matrix);
+
+            if (haloInst) {
+              dummy.position.set(cx + ox - side * 0.45, cy + 3.4, localZ);
+              dummy.updateMatrix();
+              haloInst.setMatrixAt(li, dummy.matrix);
+            }
             li++;
           }
         }
         poleInst.instanceMatrix.needsUpdate = true;
         bulbInst.instanceMatrix.needsUpdate = true;
+        if (haloInst) haloInst.instanceMatrix.needsUpdate = true;
       }
     };
 
@@ -679,9 +739,9 @@ export function createWorldCraftKit(params: {
   };
 
   /**
-   * StarKnightt/operation-ironhold tactical FPS arena & cover generator:
-   * Generates a balanced Sector-7 style container yard with real AABB collision
-   * boxes, line-of-sight wall occlusion, perimeter floodlight towers, and spawn points.
+   * Industrial rain-slick shipping container shipyard FPS arena:
+   * Real PBR puddle concrete, weathered corrugated shipping containers, volumetric floodlight towers,
+   * distant silhouetted port cranes, concrete jersey barriers, AABB collisions & line-of-sight occlusion.
    */
   const createTacticalYard: WorldCraftKit["createTacticalYard"] = (
     opts = {}
@@ -695,66 +755,123 @@ export function createWorldCraftKit(params: {
     const group = new THREE.Group();
     group.name = "worldCraftTacticalYard";
 
-    // Ground concrete tarmac slab
+    // Rain-slick reflective PBR poured concrete tarmac slab with expansion joints & puddles
+    const concreteMaps = getShipyardConcreteMaps();
     const tarmac = new THREE.Mesh(
-      new THREE.PlaneGeometry(size + 24, size + 24),
-      new THREE.MeshStandardMaterial({ color: "#1c1f26", roughness: 0.88, metalness: 0.1 })
+      new THREE.PlaneGeometry(size + 36, size + 36),
+      new THREE.MeshStandardMaterial({
+        color: concreteMaps ? "#ffffff" : "#1c1f26",
+        map: concreteMaps?.map ?? null,
+        roughnessMap: concreteMaps?.roughnessMap ?? null,
+        bumpMap: concreteMaps?.bumpMap ?? null,
+        bumpScale: 0.08,
+        roughness: 0.86,
+        metalness: 0.16,
+      })
     );
     tarmac.rotation.x = -Math.PI / 2;
     tarmac.receiveShadow = !isSoftwareGl;
     group.add(tarmac);
 
-    // Subtle sector grid border
-    const borderMat = new THREE.MeshStandardMaterial({
-      color: accentHex,
-      emissive: accentHex,
-      emissiveIntensity: 1.5,
+    // Concrete perimeter seawalls, steel floodlight lattice towers + volumetric light shafts + port gantry cranes
+    const wallMat = new THREE.MeshStandardMaterial({ color: "#272c36", roughness: 0.82, metalness: 0.25 });
+    const darkSteel = new THREE.MeshStandardMaterial({ color: "#151820", roughness: 0.45, metalness: 0.78 });
+    const lightMat = new THREE.MeshStandardMaterial({
+      color: "#fffbeb",
+      emissive: "#fde68a",
+      emissiveIntensity: 3.4,
     });
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: "#bae6fd",
+      transparent: true,
+      opacity: 0.075,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const hazardMat = new THREE.MeshStandardMaterial({
+      color: "#f59e0b",
+      emissive: "#f59e0b",
+      emissiveIntensity: 1.6,
+    });
+
+    // Low concrete jersey perimeter walls around the shipyard
     for (const side of [-1, 1]) {
-      const stripX = new THREE.Mesh(new THREE.BoxGeometry(size, 0.12, 0.28), borderMat);
-      stripX.position.set(0, 0.06, side * half);
-      group.add(stripX);
-      const stripZ = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, size), borderMat);
-      stripZ.position.set(side * half, 0.06, 0);
-      group.add(stripZ);
+      const wallX = new THREE.Mesh(new THREE.BoxGeometry(size + 2, 2.2, 0.9), wallMat);
+      wallX.position.set(0, 1.1, side * (half + 0.6));
+      group.add(wallX);
+      const wallZ = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.2, size + 2), wallMat);
+      wallZ.position.set(side * (half + 0.6), 1.1, 0);
+      group.add(wallZ);
     }
 
-    // Perimeter industrial walls & corner floodlight towers
-    const wallMat = new THREE.MeshStandardMaterial({ color: "#272a33", roughness: 0.78, metalness: 0.32 });
-    const lightMat = new THREE.MeshStandardMaterial({
-      color: "#fef9c3",
-      emissive: "#fde047",
-      emissiveIntensity: 2.8,
-    });
+    // 4 towering shipyard floodlight gantries casting atmospheric volumetric cones into the rain
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const tower = new THREE.Mesh(new THREE.BoxGeometry(0.9, 13, 0.9), wallMat);
-        tower.position.set(sx * (half + 1.2), 6.5, sz * (half + 1.2));
+        const tx = sx * (half + 1.5);
+        const tz = sz * (half + 1.5);
+        const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.56, 16, 8), darkSteel);
+        tower.position.set(tx, 8, tz);
         group.add(tower);
 
-        const flood = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.75, 0.6), lightMat);
-        flood.position.set(sx * (half + 0.6), 12.6, sz * (half + 0.6));
+        const crossBar = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.35, 0.4), darkSteel);
+        crossBar.position.set(tx, 15.6, tz);
+        crossBar.lookAt(0, 15.6, 0);
+        group.add(crossBar);
+
+        const flood = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.72, 0.52), lightMat);
+        flood.position.set(sx * (half + 0.7), 15.6, sz * (half + 0.7));
         flood.lookAt(0, 0, 0);
         group.add(flood);
+
+        // Volumetric storm light cone angled inward across the yard
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(11.5, 24, 14, 1, true), beamMat);
+        cone.position.set(sx * (half * 0.56), 6.4, sz * (half * 0.56));
+        cone.lookAt(sx * (half + 0.7), 15.6, sz * (half + 0.7));
+        cone.rotateX(Math.PI / 2);
+        group.add(cone);
+
+        // Red/amber aviation beacon atop mast
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), hazardMat);
+        beacon.position.set(tx, 16.4, tz);
+        group.add(beacon);
       }
     }
 
-    const palette = ["#991b1b", "#1e3a5f", "#3f4652", "#9a3412", "#14532d"];
+    // Silhouetted colossal port cargo cranes looming outside the northern quay
+    for (const cx of [-26, 22]) {
+      const craneGroup = new THREE.Group();
+      craneGroup.position.set(cx, 0, -(half + 16));
+      for (const lx of [-5, 5]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(1.1, 28, 1.1), darkSteel);
+        leg.position.set(lx, 14, 0);
+        craneGroup.add(leg);
+      }
+      const boom = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.8, 36), darkSteel);
+      boom.position.set(0, 26, 8);
+      craneGroup.add(boom);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.4, 4.2), hazardMat);
+      cab.position.set(0, 23.6, 4);
+      craneGroup.add(cab);
+      group.add(craneGroup);
+    }
+
+    const palette = ["#8b1e1e", "#1e3a5f", "#3b434f", "#8a3a18", "#1c4a32"];
     const colliders: TacticalBoxCollider[] = [];
     const spawnPoints: Array<{ x: number; z: number }> = [];
 
-    // Deterministic balanced shipping container cover placement (keeping center spawn open!)
-    const ribMat = new THREE.MeshStandardMaterial({
-      color: "#181a20",
-      roughness: 0.55,
-      metalness: 0.65,
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: "#14171f",
+      roughness: 0.45,
+      metalness: 0.78,
     });
-    const ribMatrices: THREE.Matrix4[] = [];
-    const ribDummy = new THREE.Object3D();
 
     for (let i = 0; i < containerCount; i++) {
       const ring = i < 6 ? 12.5 : 23.5;
-      const angle = (i / (i < 6 ? 6 : Math.max(1, containerCount - 6))) * Math.PI * 2 + seed * 0.4 + (i >= 6 ? 0.5 : 0);
+      const angle =
+        (i / (i < 6 ? 6 : Math.max(1, containerCount - 6))) * Math.PI * 2 +
+        seed * 0.4 +
+        (i >= 6 ? 0.5 : 0);
       const cx = Math.cos(angle) * ring;
       const cz = Math.sin(angle) * ring;
       const rotated = i % 2 === 1;
@@ -762,10 +879,16 @@ export function createWorldCraftKit(params: {
       const d = rotated ? 3.2 : 7.6;
       const h = i % 4 === 0 ? 6.1 : 3.1; // occasional double-stacked cover!
 
+      const cHex = palette[i % palette.length];
+      const cMaps = getContainerMaps(cHex);
       const cMat = new THREE.MeshStandardMaterial({
-        color: palette[i % palette.length],
-        roughness: 0.62,
-        metalness: 0.44,
+        color: cMaps ? "#ffffff" : cHex,
+        map: cMaps?.map ?? null,
+        bumpMap: cMaps?.bumpMap ?? null,
+        bumpScale: 0.14,
+        roughnessMap: cMaps?.roughnessMap ?? null,
+        roughness: 0.72,
+        metalness: 0.48,
       });
       const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), cMat);
       box.position.set(cx, h * 0.5, cz);
@@ -773,25 +896,23 @@ export function createWorldCraftKit(params: {
       box.receiveShadow = !isSoftwareGl;
       group.add(box);
 
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.18, d + 0.14), borderMat);
-      trim.position.set(cx, h + 0.05, cz);
+      // Heavy steel ISO top frame beam (realistic steel, no tacky neon rim)
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.12, 0.16, d + 0.12), frameMat);
+      trim.position.set(cx, h + 0.04, cz);
       group.add(trim);
 
-      // Corrugated steel vertical ribs along container walls (batched into 1 draw call!)
-      const longSpan = Math.max(w, d);
-      const ribCount = 6;
-      for (let r = 0; r < ribCount; r++) {
-        const offset = -longSpan * 0.42 + (r / (ribCount - 1)) * (longSpan * 0.84);
-        if (rotated) {
-          ribDummy.position.set(cx + offset, h * 0.5, cz);
-          ribDummy.scale.set(0.16, h * 0.92, d + 0.14);
-        } else {
-          ribDummy.position.set(cx, h * 0.5, cz + offset);
-          ribDummy.scale.set(w + 0.14, h * 0.92, 0.16);
-        }
-        ribDummy.rotation.set(0, 0, 0);
-        ribDummy.updateMatrix();
-        ribMatrices.push(ribDummy.matrix.clone());
+      // Subtle amber corner safety lamp on select stacked containers
+      if (i % 3 === 0) {
+        const lamp = new THREE.Mesh(
+          new THREE.BoxGeometry(0.42, 0.14, 0.14),
+          new THREE.MeshStandardMaterial({
+            color: accentHex,
+            emissive: accentHex,
+            emissiveIntensity: 2.2,
+          })
+        );
+        lamp.position.set(cx, h + 0.16, cz + d * 0.45);
+        group.add(lamp);
       }
 
       colliders.push({
@@ -801,19 +922,6 @@ export function createWorldCraftKit(params: {
         maxZ: cz + d * 0.5,
         height: h,
       });
-    }
-
-    if (ribMatrices.length > 0) {
-      const ribInst = new THREE.InstancedMesh(
-        new THREE.BoxGeometry(1, 1, 1),
-        ribMat,
-        ribMatrices.length
-      );
-      for (let i = 0; i < ribMatrices.length; i++) {
-        ribInst.setMatrixAt(i, ribMatrices[i]);
-      }
-      ribInst.instanceMatrix.needsUpdate = true;
-      group.add(ribInst);
     }
 
     // Generate clean enemy flank spawn points around outer lane

@@ -7,15 +7,28 @@ import {
   getDesignLibrarySnapshot,
 } from "../src/engine3d/designLibrary";
 import { runAdkArtDirectionStudio } from "./adkArtStudio";
+import {
+  getCustomModulesPromptBlock,
+  listCustomNormalizedModules,
+  normalizeThreeJsSnippet,
+  type NormalizedModuleCategory,
+} from "./moduleNormalizer";
 import type { Game3DBlueprint, GameGenre3D, LightingPresetId } from "../src/engine3d/types";
 
 const UPSTREAM = (
   process.env.GEMINI_UPSTREAM || "https://generativelanguage.googleapis.com"
 ).replace(/\/$/, "");
 
-export const PLAYER_ONE_SDK_SPEC = `# Player One 3D Engine & SDK Specification
+export const PLAYER_ONE_SDK_SPEC = `# Player One 3D Engine (Three.js + Anime.js) & SDK Specification
 
-Player One compiles minimal, fast, 60fps Three.js WebGL2 games by combining modular Design Packs, Animation Presets, 24 PBR Prefabs, procedural WorldCraft environments, and bespoke generative artwork (1:1 icon + 16:9 start screen).
+Player One compiles minimal, fast, 60fps Three.js WebGL2 + single-loop Anime.js games by dynamically composing 7 internal modular engine pillars & 18 playable archetypes:
+1. Shaders, Gerstner Water, Volumetric Skies, GPU Wind-Swayed Instanced Biomes & Festival/Firework Rigs (\`ctx.studio.shaders\`)
+2. GPU Ribbon Motion Trails, Vertex-Shader Particle Fields & Unified Stylized/Painterly/Cinematic Post-FX (\`ctx.studio.vfx\`, \`ctx.studio.postFx\`)
+3. Single-Loop Synchronized Anime.js Motion, Springs & Choreography (\`ctx.studio.motion\`) + Declarative Procedural Animator (\`ctx.studio.animator\`)
+4. Procedural WorldCraft Generators (\`ctx.studio.worldCraft\`) & 24 Composite PBR Prefabs (\`ctx.studio.prefabs\`)
+5. Zero-GC Vehicle, FPS, Boat, Skate, Explorer, Platformer, Hover-Spring & Combat Physics Rigs (\`ctx.studio.behaviors\`) + Dynamic Camera Rigs (\`ctx.studio.cameraRig\`)
+6. Layered Procedural Web Audio Soundscapes & Dynamic SFX (\`ctx.studio.audio\`)
+7. 10 Deep Technique Systems (\`ctx.studio.systems\`): Volumetric Cloud Sea, Floating Sky Islands, GPU Boid Flocks, Live Turf Surface Painting, Elemental Spell Reactions, 3-Hit Melee Combo & Timed Parry, 6-DOF Airship Flight, Spline Pod Racing AI, Golden-Angle Phyllotaxis Flora, Branching Storm Lightning & Rotating Bronze Astrolabe Mechanisms.
 
 ## 1. Entry Point Contract
 Every game script defines a single top-level function:
@@ -23,6 +36,8 @@ Every game script defines a single top-level function:
 function createGame(ctx) {
   const { THREE, scene, camera, studio, hud, blueprint, sdk } = ctx;
   const { keyLight, hemiLight, rimLight, palette } = studio.setupLighting(blueprint.lighting);
+  studio.postFx.configure({ grade: "golden-cinema", bloomStrength: 0.4 });
+  studio.audio.setSoundscape("ocean-surf", 0.22);
 
   return {
     update(dt, input, mode) {
@@ -35,16 +50,7 @@ function createGame(ctx) {
 }
 \`\`\`
 
-## 2. Modular StudioKit (\`ctx.studio\`)
-- \`studio.setupLighting(presetId)\`: \`"golden-dusk"\` | \`"emerald-ruins"\` | \`"deep-orbital"\` | \`"alpine-twilight"\`.
-- \`studio.textures\`: \`asphalt()\`, \`gridFloor()\`, \`stoneTile()\`, \`sandstone()\`, \`brushedMetal()\`, \`carbonFiber()\`, \`woodPlank()\`, \`contactShadow()\`.
-- \`studio.materials\`: \`metal()\`, \`painted()\`, \`emissive()\`, \`glass()\`, \`matte()\`.
-- \`studio.prefabs\`: 24 modular PBR 3D prefabs (vehicles, characters, combat, landmarks, world props) — query \`list_design_library\` for the full catalog.
-- \`studio.worldCraft\`: \`createTerrainField\`, \`createAtmosphereController\`, \`createProceduralRoad\`, \`createTacticalYard\`.
-- \`studio.behaviors\`: 11 zero-GC controllers (\`createPlatformerBody\`, \`createTopDownMotor\`, \`createTurretBrain\`, \`createHomingChaser\`, \`createWaveDirector\`, \`createExplorerController\`, \`createSkateController\`, \`createFpsController\`, \`createVehicleController\`, \`createBoatController\`, \`createWorldTasteRig\`).
-- \`studio.particles\`, \`studio.audio.play(sfx)\`, \`studio.cameraRig\`, \`studio.hitStop(sec)\`.
-
-## 3. Player One Runtime SDK (\`ctx.sdk\` & \`window.PlayerOneSDK\`)
+## 2. Player One Runtime SDK (\`ctx.sdk\` & \`window.PlayerOneSDK\`)
 - \`sdk.sendScore(score)\`, \`sdk.levelComplete(wave)\`, \`sdk.showInterstitial(placement)\`, \`sdk.showRewarded(placement)\`, \`sdk.saveData(key, value)\`, \`sdk.loadData(key)\`.
 - Host containers attach \`window.PlayerOneSDK\` (\`ready\`, \`sessionStart\`, \`sessionEnd\`, \`submitScore\`, \`levelComplete\`, \`onPause\`, \`onResume\`, \`onAudioChange\`, \`requestBreak\`, \`storage\`).
 `;
@@ -53,7 +59,7 @@ const MCP_TOOLS = [
   {
     name: "get_sdk_spec",
     description:
-      "Returns the first-party Player One 3D Engine & SDK specification, createGame(ctx) contract, and window.PlayerOneSDK runtime hooks.",
+      "Returns the first-party Player One 3D Engine (Three.js + Anime.js) & SDK specification, createGame(ctx) contract, and window.PlayerOneSDK runtime hooks.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -62,16 +68,44 @@ const MCP_TOOLS = [
   {
     name: "list_design_library",
     description:
-      "Returns the structured Player One Design & Animation Library: visual style packs, procedural 3D animation recipes, 24 PBR prefabs, and WorldCraft terrain/road/arena behaviors.",
+      "Returns the complete agent-only 7-pillar Player One Engine Library: 18 playable archetypes, 10 deep technique systems (studio.systems), GLSL shaders/water/skies/biomes, GPU VFX & stylized post-FX, Anime.js motion presets, 24 PBR prefabs, physics/camera rigs, soundscapes, style packs, and any custom normalized modules.",
     inputSchema: {
       type: "object",
       properties: {
         section: {
           type: "string",
-          enum: ["all", "styles", "animations", "prefabs", "worldcraft"],
+          enum: ["all", "archetypes", "systems", "styles", "animations", "motion", "shaders", "vfx", "prefabs", "worldcraft", "modules"],
           description: "Optional catalog filter.",
         },
       },
+    },
+  },
+  {
+    name: "ingest_threejs_module",
+    description:
+      "Agent-Only Snippet Normalizer: converts raw Three.js, GLSL shader, particle, or camera inspiration source code into a clean, commercially safe, sandbox-verified Player One lifecycle module (mount/update/setParams/dispose) and registers it for immediate use in future one-prompt games.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sourceCode: {
+          type: "string",
+          description: "Raw Three.js or GLSL inspiration snippet to distill and normalize.",
+        },
+        name: {
+          type: "string",
+          description: "Optional display name for the normalized engine module.",
+        },
+        category: {
+          type: "string",
+          enum: ["shader", "world", "vfx", "physics", "camera", "motion", "prefab"],
+          description: "Target engine pillar category.",
+        },
+        notes: {
+          type: "string",
+          description: "Optional notes about intended visual style or parameters.",
+        },
+      },
+      required: ["sourceCode"],
     },
   },
   {
@@ -105,7 +139,7 @@ const MCP_TOOLS = [
   {
     name: "assemble_3d_game",
     description:
-      "Assembles a complete playable 3D Three.js game (blueprint + createGame(ctx) source) by combining a concept with selected Player One Design Packs, Animation Presets, and modular prefabs.",
+      "Assembles a complete playable 3D Three.js + Anime.js game (blueprint + createGame(ctx) source) by dynamically composing Player One's 6 internal engine pillars, style packs, and custom normalized modules.",
     inputSchema: {
       type: "object",
       properties: {
@@ -125,7 +159,7 @@ const MCP_TOOLS = [
         animationIds: {
           type: "array",
           items: { type: "string" },
-          description: "Optional list of Animation Preset IDs to incorporate.",
+          description: "Optional list of Motion/Animation Preset IDs to incorporate.",
         },
         lighting: {
           type: "string",
@@ -217,7 +251,7 @@ export function createPlaydropMcpRouter(): Router {
     res.status(200).json({
       name: "player-one-builder-mcp",
       title: "Player One Builder MCP Server",
-      version: "1.0.0",
+      version: "2.0.0",
       protocolVersion: "2024-11-05",
       capabilities: {
         tools: { listChanged: false },
@@ -227,12 +261,13 @@ export function createPlaydropMcpRouter(): Router {
     });
   });
 
-  // 2. GET /api/mcp/library — Direct HTTP inspection of the Design & Animation Library
+  // 2. GET /api/mcp/library — Direct HTTP inspection of the Agent-Only 6-Pillar Engine Library
   router.get("/library", (req: Request, res: Response) => {
     const section = typeof req.query.section === "string" ? req.query.section : "all";
     res.status(200).json({
       ok: true,
       ...getDesignLibrarySnapshot(section),
+      customNormalizedModules: listCustomNormalizedModules(),
     });
   });
 
@@ -266,7 +301,7 @@ export function createPlaydropMcpRouter(): Router {
           protocolVersion: "2024-11-05",
           serverInfo: {
             name: "player-one-builder-mcp",
-            version: "1.0.0",
+            version: "2.0.0",
           },
           capabilities: {
             tools: {},
@@ -303,15 +338,48 @@ export function createPlaydropMcpRouter(): Router {
           return;
         }
 
-        if (toolName === "list_design_library") {
-          const snapshot = getDesignLibrarySnapshot(
-            typeof args.section === "string" ? args.section : "all"
-          );
+        if (toolName === "list_design_library" || toolName === "list_engine_modules") {
+          const snapshot = {
+            ...getDesignLibrarySnapshot(
+              typeof args.section === "string" ? args.section : "all"
+            ),
+            customNormalizedModules: listCustomNormalizedModules(),
+          };
           res.status(200).json({
             jsonrpc,
             id,
             result: {
               content: [{ type: "text", text: JSON.stringify(snapshot, null, 2) }],
+            },
+          });
+          return;
+        }
+
+        if (toolName === "ingest_threejs_module") {
+          const normalized = await normalizeThreeJsSnippet({
+            sourceCode: String(args.sourceCode || ""),
+            name: typeof args.name === "string" ? args.name : undefined,
+            category: typeof args.category === "string" ? (args.category as NormalizedModuleCategory) : undefined,
+            notes: typeof args.notes === "string" ? args.notes : undefined,
+          });
+          res.status(200).json({
+            jsonrpc,
+            id,
+            result: {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify(
+                    {
+                      ok: true,
+                      registeredModule: normalized,
+                      totalCustomModules: listCustomNormalizedModules().length,
+                    },
+                    null,
+                    2
+                  ),
+                },
+              ],
             },
           });
           return;
@@ -353,7 +421,12 @@ export function createPlaydropMcpRouter(): Router {
             blueprint.title = args.title.trim().slice(0, 60);
           }
 
+          const apiKey = getServerApiKey();
+          if (!apiKey) {
+            throw new Error("GEMINI_API_KEY is not configured on the server.");
+          }
           const artResult = await runAdkArtDirectionStudio({
+            apiKey,
             blueprint,
             concept,
             stylePrompt: typeof args.stylePrompt === "string" ? args.stylePrompt : undefined,
@@ -407,7 +480,7 @@ export function createPlaydropMcpRouter(): Router {
             180
           );
           const requestedAnims = Array.isArray(args.animationIds)
-            ? args.animationIds.map((x) => String(x)).slice(0, 6)
+            ? args.animationIds.map((x: unknown) => String(x)).slice(0, 6)
             : [];
 
           const refGame = getShowcaseByGenre(genre);
@@ -423,13 +496,15 @@ export function createPlaydropMcpRouter(): Router {
             blueprint.secondaryColor = stylePack.accentColor;
           }
 
-          const prompt = `You are a Principal Three.js WebGL2 Game Architect for Player One.
+          const customBlock = getCustomModulesPromptBlock();
+          const prompt = `You are a Principal Three.js + Anime.js WebGL2 Game Architect for Player One.
 Write a complete, self-contained 3D game script defining \`function createGame(ctx)\` for this blueprint:
 ${JSON.stringify(blueprint, null, 2)}
 
 ${stylePack ? `SELECTED DESIGN STYLE PACK:\n${JSON.stringify(stylePack, null, 2)}\n` : ""}
-${requestedAnims.length > 0 ? `REQUESTED ANIMATION PRESETS: ${requestedAnims.join(", ")}\n` : ""}
+${requestedAnims.length > 0 ? `REQUESTED MOTION PRESETS: ${requestedAnims.join(", ")}\n` : ""}
 ${PLAYER_ONE_SDK_SPEC}
+${customBlock}
 
 REFERENCE TEMPLATE (${refGame.blueprint.title}):
 \`\`\`javascript
@@ -474,7 +549,7 @@ Return ONLY valid JavaScript starting with \`function createGame(ctx) {\`.`;
             return;
           }
 
-          const prompt = `You are a Principal Three.js WebGL2 Game Engineer for Player One.
+          const prompt = `You are a Principal Three.js + Anime.js WebGL2 Game Engineer for Player One.
 Apply this live edit to the 3D game below:
 INSTRUCTION: "${instruction}"
 

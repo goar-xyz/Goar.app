@@ -128,7 +128,7 @@ export const SocialDrawer: React.FC<SocialDrawerProps> = ({
               [
                 { id: "library", label: "My Games" },
                 { id: "social", label: "Community" },
-                { id: "publish", label: "SDK, MCP & Library" },
+                { id: "publish", label: "Share & Export" },
               ] as const
             ).map((t) => (
               <button

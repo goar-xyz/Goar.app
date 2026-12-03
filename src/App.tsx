@@ -7,15 +7,17 @@ import { proceduralAudio } from "./engine3d/proceduralAudio";
 import { platformSdk, type SimulatedAdState } from "./engine3d/platformSdk";
 import {
   DEFAULT_STUDIO_TUNING,
+  type AvatarConfig,
   type CameraMode,
   type GameDecalConfig,
+  type GameGenre3D,
   type GameRecord,
   type HudSnapshot,
-  type PlatformSdkCompliance,
-  type PlatformSdkEvent,
+  type LightingPresetId,
   type PlayMode,
   type StudioTuningState,
 } from "./engine3d/types";
+import { DEFAULT_AVATAR_CONFIG } from "./engine3d/avatarBuilder";
 import {
   embedDecalInSource,
   synthesizeBrandFromPrompt,
@@ -31,6 +33,7 @@ import {
   saveBestScore,
   saveCustomGame,
 } from "./studio/gameLibrary";
+import { enrichBlueprintWithArtwork } from "./studio/showcaseArt";
 import {
   requestAdkArtStudio,
   requestBlueprint,
@@ -45,28 +48,31 @@ import {
   getShowcaseFeedGames,
   publishGameToFeed,
   recordPublishedGameScore,
+  saveUserAvatarProfile,
   signInCreatorWithGoogle,
   signOutCreator,
   subscribePublishedGamesFeed,
   toggleLikeOnPublishedGame,
   type CreatorProfile,
-  type PlayDropVisibility,
+  type GameVisibility,
   type SocialFeedGame,
 } from "./studio/socialFeed";
-import { TopBar, type StudioDrawerTab } from "./components/TopBar";
-import { GameHud, type PlayDropChallengeTarget } from "./components/GameHud";
-import { BottomDock, type GameVersionSnapshot } from "./components/BottomDock";
+import { TopBar, type AppViewMode } from "./components/TopBar";
+import { GameHud, type ChallengeTarget } from "./components/GameHud";
 import {
-  ForgeDrawer,
+  BottomDock,
   type BuildProgressState,
-  type ForgeFormValues,
-} from "./components/ForgeDrawer";
+  type GameVersionSnapshot,
+  type StudioDrawerTab,
+} from "./components/BottomDock";
+import { CreateDrawer } from "./components/CreateDrawer";
 import { LibraryDrawer } from "./components/LibraryDrawer";
-import { CodeDrawer } from "./components/CodeDrawer";
 import { PublishDrawer } from "./components/PublishDrawer";
 import { SocialDrawer } from "./components/SocialDrawer";
 import { StudioInspector } from "./components/StudioInspector";
 import { DecalStudioDrawer } from "./components/DecalStudioDrawer";
+import { SocialLoungeView } from "./components/SocialLoungeView";
+import { AvatarStudioDrawer } from "./components/AvatarStudioDrawer";
 
 const INITIAL_HUD: HudSnapshot = {
   score: 0,
@@ -80,6 +86,37 @@ const INITIAL_HUD: HudSnapshot = {
   gameOverReason: null,
   canContinue: true,
 };
+
+function inferGenreAndLightingFromPrompt(prompt: string): {
+  genre: GameGenre3D;
+  lighting: LightingPresetId;
+} {
+  const s = prompt.toLowerCase();
+  let genre: GameGenre3D = "racer";
+  if (/\b(fps|shoot|fighter|airship|sky|cloud|dogfight|starfighter|turret|gun|rifle|zombie|mech)\b/.test(s)) {
+    genre = "shooter";
+  } else if (/\b(jump|platform|glider|parkour|skate|island|jungle|waterfall|town|station|climb|explore|meadow|flower|bubble)\b/.test(s)) {
+    genre = "platformer";
+  } else if (/\b(maze|labyrinth|temple|astrolabe|spell|magic|paint|turf|ink|dungeon|rune)\b/.test(s)) {
+    genre = "maze";
+  } else if (/\b(sword|blade|parry|melee|colosseum|arena|boss|duel|brawl|crystal)\b/.test(s)) {
+    genre = "arena";
+  } else if (/\b(boat|ocean|sea|bay|river|harbor|lighthouse|meteor|survive|dodge|storm|rain|lantern|festival|firefly)\b/.test(s)) {
+    genre = "dodger";
+  } else if (/\b(race|drift|car|kart|pod|highway|train|railway|boulevard|speed|rally)\b/.test(s)) {
+    genre = "racer";
+  }
+
+  let lighting: LightingPresetId = "golden-dusk";
+  if (/\b(jungle|emerald|forest|meadow|island|waterfall|nature|tropical|garden)\b/.test(s)) {
+    lighting = "emerald-ruins";
+  } else if (/\b(space|orbital|cyber|neon|midnight|rain|industrial|shipyard|punk)\b/.test(s)) {
+    lighting = "deep-orbital";
+  } else if (/\b(twilight|aurora|crystal|snow|alpine|lantern|festival|starry|temple|night)\b/.test(s)) {
+    lighting = "alpine-twilight";
+  }
+  return { genre, lighting };
+}
 
 function feedItemToGameRecord(item: SocialFeedGame): GameRecord {
   return {
@@ -119,7 +156,7 @@ class SocialErrorBoundary extends React.Component<
               onClick={() => this.setState({ hasError: false, errorMsg: "" })}
               className="px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-500 rounded-xl cursor-pointer"
             >
-              Return to Feed
+              Return to Studio
             </button>
           </div>
         </div>
@@ -159,10 +196,20 @@ export default function App() {
   const [bloomEnabled, setBloomEnabled] = useState(true);
   const [cameraMode, setCameraMode] = useState<CameraMode>("follow");
 
-  // Always start directly on the TikTok 3D Game Feed ("none")
-  const [activeDrawer, setActiveDrawer] = useState<StudioDrawerTab>("none");
+  const [viewMode, setViewMode] = useState<AppViewMode>("games");
+  const [activeRoomId, setActiveRoomId] = useState<string>("room-plaza");
+  const [localAvatar, setLocalAvatar] = useState<AvatarConfig>(DEFAULT_AVATAR_CONFIG);
+  const [localDisplayName, setLocalDisplayName] = useState<string>("Player One");
+  const [localHandle, setLocalHandle] = useState<string>("playerone");
+  const [localBio, setLocalBio] = useState<string>("Exploring Player One 3D worlds");
+  const [savingAvatar, setSavingAvatar] = useState(false);
 
-  const [challengeTarget] = useState<PlayDropChallengeTarget | null>(() => {
+  const [activeDrawer, setActiveDrawer] = useState<StudioDrawerTab>("none");
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [promptMode, setPromptMode] = useState<"create" | "remix">("create");
+  const [promptDraft, setPromptDraft] = useState("");
+
+  const [challengeTarget] = useState<ChallengeTarget | null>(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const rawScore = Number(params.get("challenge") || params.get("challengeScore") || 0);
@@ -183,27 +230,10 @@ export default function App() {
     rules: { ...DEFAULT_STUDIO_TUNING.rules },
   }));
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
-
-  const [sdkCompliance, setSdkCompliance] = useState<PlatformSdkCompliance>(() =>
-    platformSdk.getCompliance()
-  );
-  const [sdkEvents, setSdkEvents] = useState<PlatformSdkEvent[]>(() =>
-    platformSdk.getEvents()
-  );
   const [simulatedAd, setSimulatedAd] = useState<SimulatedAdState | null>(null);
 
   const [isTweaking, setIsTweaking] = useState(false);
   const [tweakError, setTweakError] = useState<string | null>(null);
-
-  const [forgeDefaults, setForgeDefaults] = useState<ForgeFormValues>({
-    genre: "racer",
-    concept: "",
-    lighting: "golden-dusk",
-    creator: "Player One",
-    mechanic: "",
-    enableNanoBanana: true,
-    artQuality: "fast",
-  });
 
   const [buildProgress, setBuildProgress] = useState<BuildProgressState>({
     active: false,
@@ -224,10 +254,10 @@ export default function App() {
         const profile = await ensureUserProfile(user);
         currentUserRef.current = profile;
         setCurrentUser(profile);
-        setForgeDefaults((prev) => ({
-          ...prev,
-          creator: profile.displayName,
-        }));
+        setLocalAvatar(profile.avatar);
+        setLocalDisplayName(profile.displayName);
+        setLocalHandle(profile.handle);
+        setLocalBio(profile.bio);
       } catch (err) {
         console.warn("Profile sync notice:", err);
       }
@@ -235,10 +265,19 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Apply Live No-Code Tuning to the active ThreeGameHost
+  // Apply Live Tuning to the active ThreeGameHost
   useEffect(() => {
     hostRef.current?.applyTuning(studioTuning);
   }, [studioTuning]);
+
+  // Auto-collapse bottom bar during gameplay so 100% of the stage is unobstructed
+  useEffect(() => {
+    if (mode === "playing") {
+      setDockCollapsed(true);
+    } else if (mode === "attract") {
+      setDockCollapsed(false);
+    }
+  }, [mode]);
 
   const mountGameInHost = useCallback((record: GameRecord, startMode: PlayMode) => {
     const host = hostRef.current;
@@ -247,7 +286,8 @@ export default function App() {
     setActiveGame(record);
     setRuntimeError(null);
     setPaused(false);
-    const res = host.loadGame(record.source, record.blueprint, {
+    const enrichedBlueprint = enrichBlueprintWithArtwork(record.blueprint, record.id);
+    const res = host.loadGame(record.source, enrichedBlueprint, {
       bestScore: record.bestScore,
       startMode,
     });
@@ -264,7 +304,7 @@ export default function App() {
     [mountGameInHost]
   );
 
-  // Subscribe to the live Firestore community game feed + support direct PlayDrop links (?drop=<id> / ?game=<id>)
+  // Subscribe to the live Firestore community game feed + support direct share links (?game=<id>)
   useEffect(() => {
     const unsub = subscribePublishedGamesFeed((liveFeed) => {
       setFeedGames(liveFeed);
@@ -273,15 +313,15 @@ export default function App() {
         setActiveFeedGame(match);
       }
       const params = new URLSearchParams(window.location.search);
-      const targetGameId = params.get("drop") || params.get("game");
+      const targetGameId = params.get("game") || params.get("drop");
       if (targetGameId) {
         const target = liveFeed.find((g) => g.id === targetGameId);
         if (target && target.id !== activeGameIdRef.current) {
           mountFeedGame(target, "attract");
         } else if (!target && targetGameId !== activeGameIdRef.current) {
-          void fetchPublishedGameById(targetGameId).then((directDrop) => {
-            if (directDrop && directDrop.id !== activeGameIdRef.current) {
-              mountFeedGame(directDrop, "attract");
+          void fetchPublishedGameById(targetGameId).then((directGame) => {
+            if (directGame && directGame.id !== activeGameIdRef.current) {
+              mountFeedGame(directGame, "attract");
             }
           });
         }
@@ -300,7 +340,7 @@ export default function App() {
       .catch(() => {});
   }, [currentUser, activeFeedGame.id, activeFeedGame.isShowcase]);
 
-  // Initialize unified GameSnacks + Playgama Bridge SDK and WebGL ThreeGameHost once
+  // Initialize first-party Player One SDK and WebGL2 ThreeGameHost once
   useEffect(() => {
     platformSdk.setListeners({
       onPauseRequested: () => {
@@ -314,10 +354,6 @@ export default function App() {
       onAudioEnabledChanged: (enabled) => {
         proceduralAudio.setMuted(!enabled);
         setMuted(!enabled);
-      },
-      onStateChanged: (nextCompliance, nextEvents) => {
-        setSdkCompliance(nextCompliance);
-        setSdkEvents(nextEvents);
       },
       onSimulatedAdChanged: (ad) => {
         setSimulatedAd(ad);
@@ -374,10 +410,22 @@ export default function App() {
       const initial = loaded[0] || SHOWCASE_GAMES[0];
       activeGameIdRef.current = initial.id;
       setActiveGame(initial);
-      host.loadGame(initial.source, initial.blueprint, {
+      const enrichedBlueprint = enrichBlueprintWithArtwork(initial.blueprint, initial.id);
+      const res = host.loadGame(initial.source, enrichedBlueprint, {
         bestScore: initial.bestScore,
         startMode: "attract",
       });
+      if (!res.ok && initial.id !== SHOWCASE_GAMES[0].id) {
+        const fallback = SHOWCASE_GAMES[0];
+        activeGameIdRef.current = fallback.id;
+        setActiveGame(fallback);
+        setRuntimeError(null);
+        host.loadGame(
+          fallback.source,
+          enrichBlueprintWithArtwork(fallback.blueprint, fallback.id),
+          { bestScore: fallback.bestScore, startMode: "attract" }
+        );
+      }
     });
 
     return () => {
@@ -393,7 +441,6 @@ export default function App() {
     nextHudScoreSnapshot.current = hud.score;
   }, [hud.score]);
 
-  // Feed index and swipe navigation (Prev / Next game in the TikTok feed)
   const currentFeedIndex = Math.max(
     0,
     feedGames.findIndex((g) => g.id === activeGame.id)
@@ -416,7 +463,7 @@ export default function App() {
     swipeFeedRef.current = handleSwipeFeed;
   }, [handleSwipeFeed]);
 
-  // Mouse wheel & Keyboard feed navigation when in attract mode on the main feed
+  // Keyboard shortcuts: H toggles bottom bar, P pauses, Escape closes drawers, Arrows switch worlds in attract mode
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -429,14 +476,17 @@ export default function App() {
 
       if (e.key === "Escape" && activeDrawer !== "none") {
         setActiveDrawer("none");
+      } else if (e.key.toLowerCase() === "h" && activeDrawer === "none") {
+        e.preventDefault();
+        setDockCollapsed((c) => !c);
       } else if (
-        (e.key === "PageDown" || (e.key === "ArrowDown" && mode !== "playing")) &&
+        (e.key === "PageDown" || (e.key === "ArrowRight" && mode !== "playing")) &&
         activeDrawer === "none"
       ) {
         e.preventDefault();
         handleSwipeFeed(1);
       } else if (
-        (e.key === "PageUp" || (e.key === "ArrowUp" && mode !== "playing")) &&
+        (e.key === "PageUp" || (e.key === "ArrowLeft" && mode !== "playing")) &&
         activeDrawer === "none"
       ) {
         e.preventDefault();
@@ -488,10 +538,57 @@ export default function App() {
   };
 
   const handleStartPlay = () => {
+    setViewMode("games");
     setActiveDrawer("none");
     setPaused(false);
+    setDockCollapsed(true);
     hostRef.current?.startPlaying();
   };
+
+  const handleExitToFeed = () => {
+    setPaused(false);
+    setDockCollapsed(false);
+    hostRef.current?.setPaused(false);
+    hostRef.current?.setMode("attract");
+  };
+
+  const handleSaveAvatar = async (updates: {
+    displayName: string;
+    handle: string;
+    bio: string;
+    avatar: AvatarConfig;
+  }) => {
+    setSavingAvatar(true);
+    try {
+      setLocalDisplayName(updates.displayName);
+      setLocalHandle(updates.handle);
+      setLocalBio(updates.bio);
+      setLocalAvatar(updates.avatar);
+      if (currentUser) {
+        const updated = await saveUserAvatarProfile(currentUser.uid, updates);
+        currentUserRef.current = updated;
+        setCurrentUser(updated);
+      }
+      proceduralAudio.play("win");
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
+  const handleAnalogMove = useCallback(
+    (x: number, y: number, opts?: { active?: boolean; gyroActive?: boolean }) => {
+      hostRef.current?.setAnalogMove(x, y, opts);
+    },
+    []
+  );
+
+  const handleAnalogLook = useCallback((dx: number, dy: number) => {
+    hostRef.current?.setAnalogLook(dx, dy);
+  }, []);
+
+  const handleVirtualAction = useCallback((key: "action" | "special", pressed: boolean) => {
+    hostRef.current?.setVirtualInput(key, pressed);
+  }, []);
 
   const handleContinueRewarded = async () => {
     const granted = await platformSdk.showRewarded("second-wind");
@@ -503,22 +600,12 @@ export default function App() {
     }
   };
 
-  const handleStartOrTogglePause = () => {
+  const handleTogglePause = () => {
     const host = hostRef.current;
     if (!host) return;
-    if (mode !== "playing") {
-      handleStartPlay();
-      return;
-    }
     const next = !host.isPaused();
     host.setPaused(next);
     setPaused(next);
-  };
-
-  const handleRestart = () => {
-    setActiveDrawer("none");
-    setPaused(false);
-    hostRef.current?.startPlaying();
   };
 
   const handleCycleCamera = () => {
@@ -592,7 +679,7 @@ export default function App() {
   };
 
   const handlePublishActiveToFeed = async (
-    visibility: PlayDropVisibility = "public"
+    visibility: GameVisibility = "public"
   ) => {
     if (isPublishingFeed) return;
     let user = currentUser;
@@ -629,13 +716,6 @@ export default function App() {
     }
   };
 
-  const handleShareActiveGame = () => {
-    const shareUrl = `${window.location.origin}${window.location.pathname}?drop=${encodeURIComponent(
-      activeFeedGame.id
-    )}`;
-    void navigator.clipboard?.writeText(shareUrl).catch(() => {});
-  };
-
   const handleCopyChallengeLink = () => {
     const targetScore = Math.max(
       100,
@@ -643,7 +723,7 @@ export default function App() {
     );
     const challenger =
       currentUser?.handle || activeFeedGame.authorHandle || "playerone";
-    const challengeUrl = `${window.location.origin}${window.location.pathname}?drop=${encodeURIComponent(
+    const challengeUrl = `${window.location.origin}${window.location.pathname}?game=${encodeURIComponent(
       activeFeedGame.id
     )}&challenge=${targetScore}&by=${encodeURIComponent(challenger)}`;
     void navigator.clipboard?.writeText(challengeUrl).catch(() => {});
@@ -682,35 +762,6 @@ export default function App() {
     };
     setActiveFeedGame((prev) => ({ ...prev, source: snapshot.source }));
     mountGameInHost(restored, "playing");
-    proceduralAudio.play("win");
-  };
-
-  const handleImportAgentSource = async (agentSource: string) => {
-    const host = hostRef.current;
-    if (!host) return;
-    const check = host.verifySource(agentSource, activeGame.blueprint);
-    if (!check.ok) {
-      setRuntimeError(`Agent script verification failed: ${check.error}`);
-      return;
-    }
-    pushVersionSnapshot(
-      activeGame.id,
-      `Before MCP Agent import (${activeGame.blueprint.title})`,
-      activeGame.source
-    );
-    const saved = await saveCustomGame({
-      blueprint: activeGame.blueprint,
-      source: agentSource,
-    });
-    const updatedLibrary = await loadAllGames();
-    setGames(updatedLibrary);
-    setActiveFeedGame((prev) => ({
-      ...prev,
-      id: saved.id,
-      source: saved.source,
-      isShowcase: false,
-    }));
-    mountGameInHost(saved, "playing");
     proceduralAudio.play("win");
   };
 
@@ -794,32 +845,50 @@ export default function App() {
     proceduralAudio.play("win");
   };
 
-  const handleForgeSubmit = async (values: ForgeFormValues) => {
-    setForgeDefaults(values);
+  // Direct One-Prompt Creation Pipeline (4-Stage AI Game Architect)
+  const handleOnePromptCreate = async (conceptPrompt: string) => {
     buildAbortRef.current?.abort();
     const ctl = new AbortController();
     buildAbortRef.current = ctl;
 
-    const refGame = getShowcaseByGenre(values.genre);
+    const inferred = inferGenreAndLightingFromPrompt(conceptPrompt);
+    const refGame = getShowcaseByGenre(inferred.genre);
+    const creatorName = currentUserRef.current?.displayName || "Player One";
 
+    setDockCollapsed(false);
     setBuildProgress({
       active: true,
       stepIndex: 0,
-      statusText: "Designing 3D blueprint with Gemini…",
+      statusText: "Directing 3D world architecture, shaders & gameplay…",
       error: null,
     });
 
     try {
       let blueprint;
       try {
-        blueprint = await requestBlueprint(values, ctl.signal);
+        blueprint = await requestBlueprint(
+          {
+            genre: inferred.genre,
+            concept: conceptPrompt,
+            lighting: inferred.lighting,
+            creator: creatorName,
+            mechanic: "",
+          },
+          ctl.signal
+        );
       } catch (bpErr: unknown) {
         if (ctl.signal.aborted) return;
         const msg = bpErr instanceof Error ? bpErr.message : String(bpErr);
         if (/GEMINI_API_KEY|403|401|API_KEY_INVALID/i.test(msg)) {
           throw bpErr;
         }
-        blueprint = buildFallbackBlueprint(values);
+        blueprint = buildFallbackBlueprint({
+          genre: inferred.genre,
+          concept: conceptPrompt,
+          lighting: inferred.lighting,
+          creator: creatorName,
+          mechanic: "",
+        });
       }
 
       if (ctl.signal.aborted) return;
@@ -827,26 +896,20 @@ export default function App() {
       setBuildProgress({
         active: true,
         stepIndex: 1,
-        statusText:
-          values.enableNanoBanana !== false
-            ? `ADK Art Director + Nano Banana painting ${blueprint.title} & building 3D world…`
-            : `Synthesizing ${blueprint.title} 3D world & physics…`,
+        statusText: `Sculpting ${blueprint.title} 3D world, physics & cover artwork…`,
         error: null,
       });
 
-      const artStudioPromise =
-        values.enableNanoBanana !== false
-          ? requestAdkArtStudio(
-              {
-                concept: values.concept,
-                blueprint,
-                stylePrompt: values.concept,
-                quality: values.artQuality || "fast",
-                generateBanner: true,
-              },
-              ctl.signal
-            ).catch(() => null)
-          : Promise.resolve(null);
+      const artStudioPromise = requestAdkArtStudio(
+        {
+          concept: conceptPrompt,
+          blueprint,
+          stylePrompt: conceptPrompt,
+          quality: "fast",
+          generateBanner: true,
+        },
+        ctl.signal
+      ).catch(() => null);
 
       let source = await requestGameBuild(
         { blueprint, referenceSource: refGame.source },
@@ -858,7 +921,7 @@ export default function App() {
       setBuildProgress({
         active: true,
         stepIndex: 2,
-        statusText: "Verifying 3D meshes and 60fps simulation…",
+        statusText: "Playtesting 60fps physics, camera & soundscape…",
         error: null,
       });
 
@@ -869,7 +932,7 @@ export default function App() {
           setBuildProgress({
             active: true,
             stepIndex: 2,
-            statusText: "Auto-repairing detected issue in 3D script…",
+            statusText: "Auto-polishing 3D stability and physics…",
             error: null,
           });
           source = await requestGameRepair(
@@ -887,7 +950,7 @@ export default function App() {
       setBuildProgress({
         active: true,
         stepIndex: 3,
-        statusText: "Finalizing ADK livery, Nano Banana artwork & 3D decals…",
+        statusText: "Mounting bespoke cover art & launching Start Screen…",
         error: null,
       });
 
@@ -896,7 +959,7 @@ export default function App() {
 
       const autoDecal = adkArtResult
         ? adkArtResult.decal
-        : synthesizeBrandFromPrompt(values.concept, blueprint);
+        : synthesizeBrandFromPrompt(conceptPrompt, blueprint);
 
       blueprint = {
         ...blueprint,
@@ -947,7 +1010,8 @@ export default function App() {
 
       setBuildProgress({ active: false, stepIndex: 0, statusText: "", error: null });
       setActiveDrawer("none");
-      mountGameInHost(saved, "playing");
+      // Land on its newly painted Commercial Artwork Start Screen ready to play!
+      mountGameInHost(saved, "attract");
       proceduralAudio.play("win");
     } catch (err: unknown) {
       if (ctl.signal.aborted) {
@@ -1017,7 +1081,7 @@ export default function App() {
       });
       pushVersionSnapshot(
         saved.id,
-        `Initial baseline (${parentTitle})`,
+        `Baseline (${parentTitle})`,
         activeGame.source
       );
       const updatedLibrary = await loadAllGames();
@@ -1078,71 +1142,118 @@ export default function App() {
   return (
     <SocialErrorBoundary>
       <div className="relative w-screen h-screen overflow-hidden bg-[#070709] text-white">
+        {/* Slim 52px Player One Top Bar */}
+        <TopBar
+          viewMode={viewMode}
+          playMode={mode}
+          activeTitle={activeGame.blueprint.title}
+          cameraMode={cameraMode}
+          muted={muted}
+          inspectorOpen={inspectorOpen}
+          currentUser={currentUser}
+          onOpenAvatarStudio={() => handleSelectTab("avatar")}
+          onOpenDecalStudio={() => handleSelectTab("decal")}
+          onToggleInspector={() => setInspectorOpen((v) => !v)}
+          onCycleCamera={handleCycleCamera}
+          onToggleMute={handleToggleMute}
+          onSignIn={() => {
+            void handleSignIn();
+          }}
+          onOpenSocial={() => handleSelectTab("social")}
+        />
+
         {/* Isolated Full-Viewport WebGL2 Mount */}
         <div
           ref={viewportRef}
-          className="fixed inset-0 z-0 w-full h-full"
+          className={`fixed inset-0 z-0 w-full h-full ${viewMode === "lounge" ? "invisible pointer-events-none" : ""}`}
           aria-label="Three.js 3D Game Viewport"
         />
 
-        {/* Spacious Top Navigation & Feed Prev/Next Switcher */}
-        <TopBar
-          activeDrawer={activeDrawer}
-          gameTitle={activeGame.blueprint.title}
-          authorHandle={activeFeedGame.authorHandle}
-          score={hud.score}
-          best={hud.best}
-          mode={mode}
-          paused={paused}
-          muted={muted}
-          cameraMode={cameraMode}
-          feedIndex={currentFeedIndex}
-          feedTotal={feedGames.length}
-          onSelectTab={handleSelectTab}
-          onPrevGame={() => handleSwipeFeed(-1)}
-          onNextGame={() => handleSwipeFeed(1)}
-          onStartOrTogglePause={handleStartOrTogglePause}
-          onRestart={handleRestart}
-          onCycleCamera={handleCycleCamera}
-          onToggleMute={handleToggleMute}
-        />
+        {/* Interactive 3D Social Lounge Plaza (mounted when 3D Lounge view is active) */}
+        {viewMode === "lounge" && (
+          <SocialLoungeView
+            active={viewMode === "lounge"}
+            roomId={activeRoomId}
+            creator={currentUser}
+            localAvatar={localAvatar}
+            localName={currentUser?.displayName || localDisplayName}
+            localHandle={currentUser?.handle || localHandle}
+            localMotto={currentUser?.bio || localBio}
+            onSelectRoom={setActiveRoomId}
+            onOpenAvatarStudio={() => handleSelectTab("avatar")}
+            onLaunchGame={(gameId) => {
+              setViewMode("games");
+              hostRef.current?.setPaused(false);
+              setPaused(false);
+              if (gameId) {
+                const found = feedGames.find((g) => g.id === gameId);
+                if (found) {
+                  mountFeedGame(found, "attract");
+                  return;
+                }
+              }
+            }}
+            onSignIn={() => {
+              void handleSignIn();
+            }}
+          />
+        )}
 
-        {/* TikTok Game Feed Card, On-Screen Arcade Controls & PlayDrop Challenge HUD */}
-        <GameHud
-          blueprint={activeGame.blueprint}
-          source={activeGame.source}
-          authorHandle={activeFeedGame.authorHandle}
-          remixedFromTitle={activeFeedGame.remixedFromTitle || undefined}
-          feedIndex={currentFeedIndex}
-          feedTotal={feedGames.length}
-          hud={hud}
-          mode={mode}
-          paused={paused}
-          drawerOpen={activeDrawer !== "none" || inspectorOpen}
-          simulatedAd={simulatedAd}
-          challengeTarget={challengeTarget}
-          onStartPlay={handleStartPlay}
-          onPrevFeedGame={() => handleSwipeFeed(-1)}
-          onNextFeedGame={() => handleSwipeFeed(1)}
-          onContinueRewarded={() => {
-            void handleContinueRewarded();
-          }}
-          onResume={() => {
-            hostRef.current?.setPaused(false);
-            setPaused(false);
-          }}
-          onOpenForge={() => handleSelectTab("forge")}
-          onOpenCommunity={() => handleSelectTab("social")}
-          onOpenDecalStudio={() => handleSelectTab("decal")}
-          onCopyChallengeLink={handleCopyChallengeLink}
-          onFinishSimulatedAd={(granted) => {
-            platformSdk.completeSandboxAd(granted);
-          }}
-        />
+        {/* Live 3D Showcase Start Screen, Top-Left Gameplay HUD & Play Store Console Controls */}
+        {viewMode === "games" && (
+          <GameHud
+            gameId={activeGame.id}
+            blueprint={activeGame.blueprint}
+            source={activeGame.source}
+            authorHandle={activeFeedGame.authorHandle}
+            remixedFromTitle={activeFeedGame.remixedFromTitle || undefined}
+            feedIndex={currentFeedIndex}
+            feedTotal={feedGames.length}
+            likesCount={activeFeedGame.likesCount}
+            commentsCount={activeFeedGame.commentsCount}
+            liked={Boolean(likedIds[activeFeedGame.id])}
+            hud={hud}
+            mode={mode}
+            paused={paused}
+            drawerOpen={activeDrawer !== "none" || inspectorOpen}
+            dockCollapsed={dockCollapsed}
+            simulatedAd={simulatedAd}
+            challengeTarget={challengeTarget}
+            onStartPlay={handleStartPlay}
+            onExitToFeed={handleExitToFeed}
+            onTogglePause={handleTogglePause}
+            onPrevFeedGame={() => handleSwipeFeed(-1)}
+            onNextFeedGame={() => handleSwipeFeed(1)}
+            onToggleLike={() => {
+              void handleToggleLike();
+            }}
+            onContinueRewarded={() => {
+              void handleContinueRewarded();
+            }}
+            onResume={() => {
+              hostRef.current?.setPaused(false);
+              setPaused(false);
+            }}
+            onFocusCreatePrompt={() => {
+              setPromptMode("create");
+              setActiveDrawer("create");
+            }}
+            onOpenCommunity={() => handleSelectTab("social")}
+            onOpenDecalStudio={() => handleSelectTab("decal")}
+            onOpenShare={() => handleSelectTab("publish")}
+            onCopyChallengeLink={handleCopyChallengeLink}
+            onFinishSimulatedAd={(granted) => {
+              platformSdk.completeSandboxAd(granted);
+            }}
+            onAnalogMove={handleAnalogMove}
+            onAnalogLook={handleAnalogLook}
+            onVirtualAction={handleVirtualAction}
+          />
+        )}
 
-        {/* Live No-Code Studio Inspector (Sliders + GDevelop-Style Visual Rule Blocks) */}
+        {/* Live Zero-Code Studio Tuning Inspector */}
         <StudioInspector
-          open={activeDrawer === "none" && inspectorOpen}
+          open={viewMode === "games" && activeDrawer === "none" && inspectorOpen}
           tuning={studioTuning}
           bloomSupported={bloomSupported}
           isTweaking={isTweaking}
@@ -1161,11 +1272,10 @@ export default function App() {
           onClose={() => setInspectorOpen(false)}
         />
 
-        {/* Runtime error toast if any */}
+        {/* Runtime notice toast if any */}
         {runtimeError && (
           <div
-            className="fixed top-[68px] right-4 z-50 max-w-sm px-4 py-3 rounded-2xl border border-red-500/40 text-xs text-red-200 shadow-lg"
-            style={{ backgroundColor: "rgba(20, 10, 14, 0.95)" }}
+            className="fixed top-16 right-4 z-50 max-w-sm px-4 py-3 rounded-2xl border border-red-500/40 bg-[#140a0e]/95 text-xs text-red-200 shadow-lg"
             role="alert"
           >
             <div className="flex items-center justify-between gap-2">
@@ -1173,7 +1283,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setRuntimeError(null)}
-                className="text-[11px] text-red-300 hover:text-white"
+                className="text-[11px] text-red-300 hover:text-white cursor-pointer"
               >
                 Dismiss
               </button>
@@ -1182,33 +1292,95 @@ export default function App() {
           </div>
         )}
 
-        {/* Spacious 4-Tab Bottom Navigation Bar + TikTok Right Action Rail */}
-        <BottomDock
-          activeDrawer={activeDrawer}
-          mode={mode}
-          inspectorOpen={inspectorOpen}
+        {/* Dedicated Create & Live Remix 3D Studio Drawer */}
+        <CreateDrawer
+          open={activeDrawer === "create"}
+          activeGameTitle={activeGame.blueprint.title}
+          promptMode={promptMode}
+          promptDraft={promptDraft}
+          buildProgress={buildProgress}
           isTweaking={isTweaking}
           tweakError={tweakError}
-          feedIndex={currentFeedIndex}
-          feedTotal={feedGames.length}
-          likesCount={activeFeedGame.likesCount}
-          commentsCount={activeFeedGame.commentsCount}
-          liked={Boolean(likedIds[activeFeedGame.id])}
           versionHistory={versionHistoryByGame[activeGame.id] || []}
-          onSelectTab={handleSelectTab}
-          onToggleInspector={() => setInspectorOpen((v) => !v)}
-          onPrevGame={() => handleSwipeFeed(-1)}
-          onNextGame={() => handleSwipeFeed(1)}
-          onToggleLike={() => {
-            void handleToggleLike();
+          onClose={() => setActiveDrawer("none")}
+          onChangePromptMode={setPromptMode}
+          onChangePromptDraft={setPromptDraft}
+          onSubmitCreate={(p) => {
+            setViewMode("games");
+            void handleOnePromptCreate(p);
           }}
-          onOpenComments={() => handleSelectTab("social")}
-          onShareGame={handleShareActiveGame}
-          onSubmitTweak={handleSubmitTweak}
-          onRestoreVersion={handleRestoreVersion}
+          onCancelBuild={handleCancelBuild}
+          onSubmitRemix={(instr) => {
+            setViewMode("games");
+            void handleSubmitTweak(instr);
+          }}
+          onDismissError={() => {
+            setBuildProgress((p) => ({ ...p, error: null }));
+            setTweakError(null);
+          }}
+          onRestoreVersion={(snap) => {
+            setActiveDrawer("none");
+            handleRestoreVersion(snap);
+          }}
         />
 
-        {/* Discover & Community Feed Drawer */}
+        {/* Classic 4-Tab Bottom Navigation Bar (Play · Lounge · Create · Hub) */}
+        <BottomDock
+          viewMode={viewMode}
+          activeDrawer={activeDrawer}
+          mode={viewMode === "lounge" ? "attract" : mode}
+          isBusy={buildProgress.active || isTweaking}
+          onSelectPlay={() => {
+            setViewMode("games");
+            setActiveDrawer("none");
+            setInspectorOpen(false);
+            hostRef.current?.setPaused(false);
+            setPaused(false);
+          }}
+          onSelectLounge={() => {
+            setViewMode("lounge");
+            setActiveDrawer("none");
+            setInspectorOpen(false);
+            hostRef.current?.setPaused(true);
+            setPaused(true);
+          }}
+          onSelectCreate={() => {
+            setInspectorOpen(false);
+            setActiveDrawer((cur) => (cur === "create" ? "none" : "create"));
+          }}
+          onSelectHub={() => {
+            setInspectorOpen(false);
+            setActiveDrawer((cur) =>
+              cur === "library" || cur === "social" || cur === "publish"
+                ? "none"
+                : "library"
+            );
+          }}
+        />
+
+        {/* 3D Avatar Studio Drawer */}
+        <AvatarStudioDrawer
+          open={activeDrawer === "avatar"}
+          displayName={currentUser?.displayName || localDisplayName}
+          handle={currentUser?.handle || localHandle}
+          bio={currentUser?.bio || localBio}
+          avatar={localAvatar}
+          isSignedIn={Boolean(currentUser)}
+          saving={savingAvatar}
+          onSave={handleSaveAvatar}
+          onSignIn={() => {
+            void handleSignIn();
+          }}
+          onEnterLounge={() => {
+            setActiveDrawer("none");
+            setViewMode("lounge");
+            hostRef.current?.setPaused(true);
+            setPaused(true);
+          }}
+          onClose={() => setActiveDrawer("none")}
+        />
+
+        {/* Community Hub Drawer */}
         <SocialDrawer
           open={activeDrawer === "social"}
           activeFeedGame={activeFeedGame}
@@ -1225,17 +1397,16 @@ export default function App() {
           onToggleLike={() => {
             void handleToggleLike();
           }}
-          onSelectFeedGame={(g) => mountFeedGame(g, "attract")}
-          onForkRemix={(g) => {
+          onSelectFeedGame={(g) => {
+            setViewMode("games");
             mountFeedGame(g, "attract");
-            setForgeDefaults({
-              genre: g.blueprint.genre,
-              concept: `A bold 3D remix of ${g.blueprint.title}: ${g.blueprint.tagline}`,
-              lighting: g.blueprint.lighting,
-              creator: currentUser?.displayName || "Player One",
-              mechanic: g.blueprint.signatureMechanic,
-            });
-            setActiveDrawer("forge");
+          }}
+          onForkRemix={(g) => {
+            setViewMode("games");
+            mountFeedGame(g, "attract");
+            setPromptMode("remix");
+            setPromptDraft(`Reimagine ${g.blueprint.title} with `);
+            setActiveDrawer("create");
           }}
           onPublishLocalGame={() => {
             void handlePublishActiveToFeed("public");
@@ -1245,35 +1416,34 @@ export default function App() {
           onSwitchHub={(tab) => setActiveDrawer(tab)}
         />
 
-        {/* Mobile-First Generate & AI Creating Screen */}
-        <ForgeDrawer
-          open={activeDrawer === "forge"}
-          initialValues={forgeDefaults}
-          progress={buildProgress}
-          onClose={() => setActiveDrawer("none")}
-          onSubmit={handleForgeSubmit}
-          onCancelBuild={handleCancelBuild}
-        />
-
-        {/* My Apps / 3D Games Library */}
+        {/* Worlds Library Drawer */}
         <LibraryDrawer
           open={activeDrawer === "library"}
           games={games}
           activeGameId={activeGame.id}
           onClose={() => setActiveDrawer("none")}
-          onSelectGame={handleSelectGame}
+          onSelectGame={(g) => {
+            setViewMode("games");
+            handleSelectGame(g);
+          }}
           onDeleteGame={handleDeleteGame}
           onCustomizeDecal={(game) => {
+            setViewMode("games");
             handleSelectGame(game);
             setActiveDrawer("decal");
           }}
-          onCreateNew={() => setActiveDrawer("forge")}
+          onCreateNew={() => {
+            setViewMode("games");
+            setPromptMode("create");
+            setActiveDrawer("create");
+          }}
           onSwitchHub={(tab) => setActiveDrawer(tab)}
         />
 
-        {/* Icon & 3D Game Decal Designer */}
+        {/* Commercial Cover Artwork & 3D Livery Studio */}
         <DecalStudioDrawer
           open={activeDrawer === "decal"}
+          gameId={activeGame.id}
           blueprint={activeGame.blueprint}
           source={activeGame.source}
           onClose={() => setActiveDrawer("none")}
@@ -1285,57 +1455,20 @@ export default function App() {
           }}
         />
 
-        {/* Three.js Source & Blueprint Inspector */}
-        <CodeDrawer
-          open={activeDrawer === "code"}
-          game={activeGame}
-          onClose={() => setActiveDrawer("none")}
-          onOpenPublish={() => setActiveDrawer("publish")}
-        />
-
-        {/* PlayDrop Cloud, MCP Agent Plugin & Distribution SDKs */}
+        {/* Zero-Code Share, Cloud Publish & Standalone Download */}
         <PublishDrawer
           open={activeDrawer === "publish"}
           game={activeGame}
-          activeDropId={activeFeedGame.id}
+          activeGameId={activeFeedGame.id}
           activeVisibility={activeFeedGame.visibility}
           isSignedIn={Boolean(currentUser)}
-          isPublishingDrop={isPublishingFeed}
-          compliance={sdkCompliance}
-          events={sdkEvents}
-          muted={muted}
+          isPublishing={isPublishingFeed}
           bloomEnabled={bloomEnabled}
           onClose={() => setActiveDrawer("none")}
-          onPublishDrop={async (vis) => {
+          onPublishGame={async (vis) => {
             await handlePublishActiveToFeed(vis);
           }}
           onCopyChallengeLink={handleCopyChallengeLink}
-          onImportAgentSource={(src) => {
-            void handleImportAgentSource(src);
-          }}
-          onSimulatePause={() => platformSdk.simulatePlatformPause()}
-          onSimulateResume={() => platformSdk.simulatePlatformResume()}
-          onSimulateAudioToggle={(enabled) =>
-            platformSdk.simulatePlatformAudioToggle(enabled)
-          }
-          onTestInterstitial={() => {
-            void platformSdk.showInterstitial("studio-sandbox-test").then(() => {
-              if (mode === "playing") {
-                hostRef.current?.setPaused(false);
-                setPaused(false);
-              }
-            });
-          }}
-          onTestRewarded={() => {
-            void platformSdk
-              .showRewarded("studio-sandbox-reward")
-              .then((granted) => {
-                if (granted && mode === "gameover") {
-                  setActiveDrawer("none");
-                  hostRef.current?.continueAfterReward();
-                }
-              });
-          }}
           onSwitchHub={(tab) => setActiveDrawer(tab)}
         />
       </div>

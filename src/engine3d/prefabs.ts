@@ -1,4 +1,11 @@
 import * as THREE from "three";
+import {
+  getArtDecoFacadeMaps,
+  getContainerMaps,
+  getMahoganyDeckMaps,
+  getPalmBarkMaps,
+  getPalmFrondTexture,
+} from "./proceduralTextures";
 
 function enableShadows(group: THREE.Object3D): void {
   group.traverse((child) => {
@@ -627,69 +634,99 @@ export function createPrefabFactory(isSoftwareGl: boolean) {
       trunkHex: string | number = "#7c5536"
     ): THREE.Group {
       const g = new THREE.Group();
+      const barkMaps = getPalmBarkMaps(String(trunkHex));
       const trunkMat = new THREE.MeshStandardMaterial({
-        color: trunkHex,
+        color: barkMaps ? "#ffffff" : trunkHex,
+        map: barkMaps?.map ?? null,
+        bumpMap: barkMaps?.bumpMap ?? null,
+        bumpScale: 0.12,
         roughness: 0.92,
-        metalness: 0.03,
       });
+      const frondTex = getPalmFrondTexture(String(frondHex));
       const frondMat = new THREE.MeshStandardMaterial({
-        color: frondHex,
-        roughness: 0.72,
+        color: frondTex ? "#ffffff" : frondHex,
+        map: frondTex ?? null,
+        alphaTest: frondTex ? 0.35 : 0,
+        roughness: 0.56,
         metalness: 0.04,
         side: THREE.DoubleSide,
       });
+      const crownShaftMat = new THREE.MeshStandardMaterial({
+        color: "#3f6212",
+        roughness: 0.72,
+      });
       const nutMat = new THREE.MeshStandardMaterial({
         color: "#4a2e19",
-        roughness: 0.85,
+        roughness: 0.82,
       });
 
-      // Curved 5-segment leaning palm trunk
-      let curX = 0;
-      let curY = 0;
-      for (let i = 0; i < 5; i++) {
-        const segH = 1.15;
-        const rTop = 0.25 - i * 0.028;
-        const rBot = 0.29 - i * 0.028;
-        const seg = new THREE.Mesh(
-          new THREE.CylinderGeometry(rTop, rBot, segH, 7),
-          trunkMat
+      // Graceful tapered curved trunk built from a CatmullRom spline (zero blocky cylinder seams)
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0.32, 2.2, 0.12),
+        new THREE.Vector3(0.95, 4.5, 0.24),
+        new THREE.Vector3(1.52, 6.45, 0.2),
+      ]);
+      const trunkGeo = new THREE.TubeGeometry(curve, 14, 0.27, 9, false);
+      const tPos = trunkGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < tPos.count; i++) {
+        const y = tPos.getY(i);
+        const t = THREE.MathUtils.clamp(y / 6.5, 0, 1);
+        const center = curve.getPoint(t);
+        const taper = 1.24 - t * 0.58; // flared root base tapering cleanly toward the crown
+        tPos.setXYZ(
+          i,
+          center.x + (tPos.getX(i) - center.x) * taper,
+          tPos.getY(i),
+          center.z + (tPos.getZ(i) - center.z) * taper
         );
-        const lean = 0.09 + i * 0.045;
-        seg.position.set(curX + Math.sin(lean) * segH * 0.45, curY + segH * 0.5, 0);
-        seg.rotation.z = -lean;
-        g.add(seg);
-        curX += Math.sin(lean) * segH * 0.85;
-        curY += Math.cos(lean) * segH * 0.94;
       }
+      trunkGeo.computeVertexNormals();
+      const trunkMesh = new THREE.Mesh(trunkGeo, trunkMat);
+      g.add(trunkMesh);
 
-      // Crown & 3 coconuts
+      // Fibrous green crownshaft & coconut cluster at summit
+      const topPt = curve.getPoint(1);
       const crown = new THREE.Group();
-      crown.position.set(curX, curY, 0);
-      for (let c = 0; c < 3; c++) {
-        const ang = (c / 3) * Math.PI * 2;
-        const nut = new THREE.Mesh(new THREE.SphereGeometry(0.16, 7, 7), nutMat);
-        nut.position.set(Math.cos(ang) * 0.22, -0.15, Math.sin(ang) * 0.22);
+      crown.position.copy(topPt);
+
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.75, 9), crownShaftMat);
+      shaft.position.y = 0.22;
+      crown.add(shaft);
+
+      for (let c = 0; c < 4; c++) {
+        const ang = (c / 4) * Math.PI * 2 + 0.4;
+        const nut = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 8), nutMat);
+        nut.scale.set(0.9, 1.15, 0.9);
+        nut.position.set(Math.cos(ang) * 0.24, -0.08, Math.sin(ang) * 0.24);
         crown.add(nut);
       }
 
-      // 7 arched palm fronds radiating around the crown
-      for (let f = 0; f < 7; f++) {
-        const yaw = (f / 7) * Math.PI * 2;
-        const frondGroup = new THREE.Group();
-        frondGroup.rotation.y = yaw;
+      // Reusable gracefully arched parabolic palm frond geometry
+      const frondGeo = new THREE.PlaneGeometry(1.55, 3.65, 2, 7);
+      const fPos = frondGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < fPos.count; i++) {
+        const fx = fPos.getX(i);
+        const fy = fPos.getY(i) + 1.825; // shift base to 0..3.65
+        const t = fy / 3.65;
+        const archY = Math.sin(t * Math.PI * 0.82) * 0.72 - t * t * 1.05;
+        const vFold = -Math.abs(fx) * 0.22; // natural V-fold along central rachis
+        fPos.setXYZ(i, fx * (0.45 + Math.sin(t * Math.PI) * 0.75), archY + vFold, fy);
+      }
+      frondGeo.computeVertexNormals();
 
-        const innerLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 1.65), frondMat);
-        innerLeaf.position.set(0, 0.28, 0.85);
-        innerLeaf.rotation.x = -0.32;
-        frondGroup.add(innerLeaf);
-
-        const outerLeaf = new THREE.Mesh(new THREE.ConeGeometry(0.32, 1.7, 4), frondMat);
-        outerLeaf.scale.set(1.15, 1, 0.16);
-        outerLeaf.position.set(0, 0.12, 2.25);
-        outerLeaf.rotation.x = Math.PI * 0.68;
-        frondGroup.add(outerLeaf);
-
-        crown.add(frondGroup);
+      // Two lush tiers of serrated arched palm fronds (11 fronds total)
+      for (let tier = 0; tier < 2; tier++) {
+        const count = tier === 0 ? 7 : 5;
+        for (let f = 0; f < count; f++) {
+          const yaw = (f / count) * Math.PI * 2 + tier * 0.48;
+          const frond = new THREE.Mesh(frondGeo, frondMat);
+          frond.position.y = 0.35 + tier * 0.24;
+          frond.rotation.y = yaw;
+          frond.rotation.x = tier === 0 ? 0.14 : -0.26;
+          frond.scale.setScalar(tier === 0 ? 1.05 : 0.82);
+          crown.add(frond);
+        }
       }
       g.add(crown);
 
@@ -904,51 +941,72 @@ export function createPrefabFactory(isSoftwareGl: boolean) {
     ): THREE.Group {
       const g = new THREE.Group();
       const concreteMat = new THREE.MeshStandardMaterial({
-        color: "#525866",
-        roughness: 0.82,
+        color: "#6b7280",
+        roughness: 0.78,
+        metalness: 0.06,
+      });
+      const deckMat = new THREE.MeshStandardMaterial({
+        color: "#9ca3af",
+        roughness: 0.7,
         metalness: 0.08,
       });
       const copingMat = new THREE.MeshStandardMaterial({
         color: "#e4e4e7",
-        roughness: 0.22,
-        metalness: 0.92,
+        roughness: 0.18,
+        metalness: 0.94,
       });
       const accentMat = new THREE.MeshStandardMaterial({
         color: accentHex,
-        emissive: accentHex,
-        emissiveIntensity: 1.5,
-        roughness: 0.25,
+        roughness: 0.35,
+        metalness: 0.18,
       });
       accentMat.userData.liveryRole = "accent";
 
-      // Stepped smooth curved ramp deck
-      const steps = 6;
-      const depth = height * 2.1;
-      for (let i = 0; i < steps; i++) {
-        const t0 = i / steps;
-        const t1 = (i + 1) / steps;
-        const hMid = Math.pow((t0 + t1) * 0.5, 1.55) * height;
-        const seg = new THREE.Mesh(
-          new THREE.BoxGeometry(width, Math.max(0.18, hMid), depth / steps + 0.06),
-          concreteMat
-        );
-        seg.position.set(0, Math.max(0.18, hMid) * 0.5, (0.5 - (t0 + t1) * 0.5) * depth);
-        g.add(seg);
-      }
+      // True smooth curved quarter-pipe transition built via Bezier ExtrudeGeometry (zero stair steps)
+      const depth = height * 2.15;
+      const deckBack = 1.1;
+      const shape = new THREE.Shape();
+      shape.moveTo(-depth * 0.5, 0);
+      shape.lineTo(depth * 0.5 + deckBack, 0);
+      shape.lineTo(depth * 0.5 + deckBack, height);
+      shape.lineTo(depth * 0.5, height);
+      shape.quadraticCurveTo(depth * 0.36, 0.08, -depth * 0.5, 0.06);
+      shape.closePath();
 
-      // Steel coping pipe along the lip
+      const rampGeo = new THREE.ExtrudeGeometry(shape, {
+        depth: width,
+        bevelEnabled: true,
+        bevelThickness: 0.04,
+        bevelSize: 0.04,
+        bevelSegments: 2,
+        curveSegments: 18,
+      });
+      rampGeo.translate(0, 0, -width * 0.5);
+      rampGeo.rotateY(Math.PI / 2);
+      const rampMesh = new THREE.Mesh(rampGeo, concreteMat);
+      g.add(rampMesh);
+
+      // Top concrete platform slab
+      const topDeck = new THREE.Mesh(
+        new THREE.BoxGeometry(width + 0.04, 0.1, deckBack),
+        deckMat
+      );
+      topDeck.position.set(0, height + 0.01, -(depth * 0.5 + deckBack * 0.5));
+      g.add(topDeck);
+
+      // Polished steel coping lip pipe
       const coping = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.11, 0.11, width + 0.16, 10),
+        new THREE.CylinderGeometry(0.11, 0.11, width + 0.16, 14),
         copingMat
       );
       coping.rotation.z = Math.PI / 2;
-      coping.position.set(0, height + 0.04, -depth * 0.46);
+      coping.position.set(0, height + 0.03, -depth * 0.5);
       g.add(coping);
 
-      // Glowing side stripe edges
+      // Subtle painted skate-park side trim stripe
       for (const side of [-1, 1]) {
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, depth), accentMat);
-        strip.position.set(side * (width * 0.5 + 0.04), 0.25, 0);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, depth + deckBack), accentMat);
+        strip.position.set(side * (width * 0.5 + 0.05), 0.22, -deckBack * 0.5);
         g.add(strip);
       }
 
@@ -1129,7 +1187,7 @@ export function createPrefabFactory(isSoftwareGl: boolean) {
       return g;
     },
 
-    /** StarKnightt/ocean-drive & nightdrive sleek sports coupe with spinning wheels, headlights & livery anchor */
+    /** Sculpted Streamline Grand Tourer coupe/convertible with aerodynamic profile, cockpit interior, 5-spoke alloys & headlights */
     createSportsCar(
       primaryHex: string | number = "#ef4444",
       accentHex: string | number = "#fafafa"
@@ -1137,101 +1195,233 @@ export function createPrefabFactory(isSoftwareGl: boolean) {
       const g = new THREE.Group();
       const bodyMat = new THREE.MeshPhysicalMaterial({
         color: primaryHex,
-        roughness: 0.18,
-        metalness: 0.42,
+        roughness: 0.14,
+        metalness: 0.52,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.08,
+        clearcoatRoughness: 0.06,
       });
       bodyMat.userData.liveryRole = "primary";
 
-      const trimMat = new THREE.MeshStandardMaterial({
-        color: "#141418",
-        roughness: 0.42,
-        metalness: 0.65,
+      const carbonMat = new THREE.MeshStandardMaterial({
+        color: "#111318",
+        roughness: 0.38,
+        metalness: 0.55,
+      });
+      const chromeMat = new THREE.MeshStandardMaterial({
+        color: "#e4e4e7",
+        roughness: 0.12,
+        metalness: 0.96,
+      });
+      const leatherMat = new THREE.MeshStandardMaterial({
+        color: "#2b1d18",
+        roughness: 0.72,
+        metalness: 0.08,
       });
       const glassMat = new THREE.MeshPhysicalMaterial({
-        color: "#0f172a",
-        roughness: 0.06,
-        metalness: 0.25,
-        clearcoat: 1,
+        color: "#0b192c",
+        roughness: 0.05,
+        metalness: 0.2,
+        clearcoat: 1.0,
+        transparent: true,
+        opacity: 0.76,
       });
       const headlightMat = new THREE.MeshStandardMaterial({
         color: "#fffbeb",
         emissive: "#fef3c7",
-        emissiveIntensity: 3.0,
+        emissiveIntensity: 3.4,
       });
       const tailMat = new THREE.MeshStandardMaterial({
-        color: "#ef4444",
+        color: "#ff2a2a",
         emissive: "#ef4444",
-        emissiveIntensity: 2.8,
+        emissiveIntensity: 3.2,
       });
-      const stripeMat = new THREE.MeshStandardMaterial({
+      const accentMat = new THREE.MeshStandardMaterial({
         color: accentHex,
-        emissive: accentHex,
-        emissiveIntensity: 0.45,
-        roughness: 0.25,
+        roughness: 0.22,
+        metalness: 0.45,
       });
-      stripeMat.userData.liveryRole = "accent";
+      accentMat.userData.liveryRole = "accent";
 
-      // Sculpted lower chassis + wedge hood
-      const lower = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.56, 4.45), bodyMat);
-      lower.position.set(0, 0.54, 0);
-      g.add(lower);
+      // 1. Sculpted aerodynamic side-profile main fuselage (ExtrudeGeometry, zero stacked boxes!)
+      const sideProfile = new THREE.Shape();
+      sideProfile.moveTo(-2.32, 0.26); // front splitter lip
+      sideProfile.quadraticCurveTo(-2.38, 0.56, -2.06, 0.68); // sculpted nose
+      sideProfile.quadraticCurveTo(-1.45, 0.84, -0.78, 0.88); // sleek hood slope
+      sideProfile.lineTo(0.88, 0.92); // beltline waist
+      sideProfile.quadraticCurveTo(1.75, 0.98, 2.26, 0.86); // rear haunch deck
+      sideProfile.lineTo(2.36, 0.42); // rear fascia
+      sideProfile.lineTo(2.14, 0.24); // rear diffuser undercut
+      sideProfile.lineTo(-2.12, 0.24);
+      sideProfile.closePath();
 
-      const hood = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.22, 1.65), bodyMat);
-      hood.position.set(0, 0.85, -1.2);
-      hood.rotation.x = 0.08;
-      g.add(hood);
+      const bodyGeo = new THREE.ExtrudeGeometry(sideProfile, {
+        depth: 1.72,
+        bevelEnabled: true,
+        bevelThickness: 0.16,
+        bevelSize: 0.11,
+        bevelSegments: 3,
+      });
+      bodyGeo.translate(0, 0, -0.86);
+      bodyGeo.rotateY(-Math.PI / 2); // -Z is forward
+      const mainBody = new THREE.Mesh(bodyGeo, bodyMat);
+      g.add(mainBody);
 
-      // Center racing stripe
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.04, 4.35), stripeMat);
-      stripe.position.set(0, 0.85, 0);
-      g.add(stripe);
+      // 2. Sculpted fastback glasshouse canopy (ExtrudeGeometry)
+      const canopyProfile = new THREE.Shape();
+      canopyProfile.moveTo(-0.82, 0.84);
+      canopyProfile.quadraticCurveTo(-0.34, 1.32, 0.26, 1.32); // raked windshield & roof apex
+      canopyProfile.quadraticCurveTo(1.05, 1.3, 1.66, 0.88); // sweeping fastback rear window
+      canopyProfile.lineTo(-0.82, 0.84);
 
-      // Sloped glass cockpit cabin
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.55, 1.95), glassMat);
-      cabin.position.set(0, 1.06, 0.18);
-      g.add(cabin);
+      const canopyGeo = new THREE.ExtrudeGeometry(canopyProfile, {
+        depth: 1.34,
+        bevelEnabled: true,
+        bevelThickness: 0.12,
+        bevelSize: 0.08,
+        bevelSegments: 3,
+      });
+      canopyGeo.translate(0, 0, -0.67);
+      canopyGeo.rotateY(-Math.PI / 2);
+      const canopy = new THREE.Mesh(canopyGeo, glassMat);
+      g.add(canopy);
 
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.1, 1.35), bodyMat);
-      roof.position.set(0, 1.36, 0.22);
-      g.add(roof);
+      // Painted roof cap & twin subtle racing pinstripes
+      const roofCap = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.07, 1.02), bodyMat);
+      roofCap.position.set(0, 1.36, 0.24);
+      g.add(roofCap);
 
-      // Rear aero wing spoiler
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.09, 0.42), trimMat);
-      wing.position.set(0, 1.15, 2.02);
+      for (const sx of [-0.15, 0.15]) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.025, 1.55), accentMat);
+        stripe.position.set(sx, 0.87, -1.42);
+        stripe.rotation.x = 0.09;
+        g.add(stripe);
+      }
+
+      // 3. Visible cockpit seats & dash silhouettes inside tinted glass
+      for (const sx of [-0.36, 0.36]) {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.22), leatherMat);
+        seat.position.set(sx, 1.02, 0.42);
+        seat.rotation.x = -0.24;
+        g.add(seat);
+      }
+
+      // 4. Sculpted front splitter, side skirts, side air intakes & rear quad-fin diffuser
+      const splitter = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.08, 0.48), carbonMat);
+      splitter.position.set(0, 0.22, -2.24);
+      g.add(splitter);
+
+      const grille = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.22, 0.14), carbonMat);
+      grille.position.set(0, 0.44, -2.42);
+      g.add(grille);
+
+      for (const side of [-1, 1]) {
+        const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 2.55), carbonMat);
+        skirt.position.set(side * 1.02, 0.26, 0);
+        g.add(skirt);
+
+        // Sculpted flared rear haunch shoulder
+        const haunch = new THREE.Mesh(new THREE.SphereGeometry(0.54, 14, 10), bodyMat);
+        haunch.scale.set(0.52, 0.62, 1.55);
+        haunch.position.set(side * 0.9, 0.72, 1.25);
+        g.add(haunch);
+
+        // Sculpted front wheel arch flare
+        const frontFlare = new THREE.Mesh(new THREE.SphereGeometry(0.48, 12, 10), bodyMat);
+        frontFlare.scale.set(0.48, 0.55, 1.35);
+        frontFlare.position.set(side * 0.89, 0.64, -1.36);
+        g.add(frontFlare);
+
+        // Side wing mirror
+        const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.16), bodyMat);
+        mirror.position.set(side * 1.06, 0.96, -0.52);
+        g.add(mirror);
+
+        // Dual chrome exhaust tips
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.22, 12), chromeMat);
+        pipe.rotation.x = Math.PI / 2;
+        pipe.position.set(side * 0.56, 0.32, 2.4);
+        g.add(pipe);
+      }
+
+      // Sleek floating GT wing spoiler
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.06, 0.34), carbonMat);
+      wing.position.set(0, 1.14, 2.08);
+      wing.rotation.x = 0.08;
       g.add(wing);
-      for (const sx of [-0.68, 0.68]) {
-        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.36, 0.24), trimMat);
-        strut.position.set(sx, 0.96, 1.98);
-        g.add(strut);
+      for (const sx of [-0.58, 0.58]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.22), carbonMat);
+        pylon.position.set(sx, 0.98, 2.02);
+        g.add(pylon);
       }
 
-      // Twin headlights & full-width crimson taillight bar
-      for (const lx of [-0.72, 0.72]) {
-        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.1), headlightMat);
-        hl.position.set(lx, 0.62, -2.23);
+      // 5. Recessed LED projector headlights + soft volumetric light cones + sleek crimson lightbar
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: "#fef3c7",
+        transparent: true,
+        opacity: 0.09,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      for (const lx of [-0.7, 0.7]) {
+        const hlHousing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, 0.12), carbonMat);
+        hlHousing.position.set(lx, 0.62, -2.35);
+        hlHousing.rotation.y = lx > 0 ? -0.22 : 0.22;
+        g.add(hlHousing);
+
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.09, 0.08), headlightMat);
+        hl.position.set(lx, 0.62, -2.39);
+        hl.rotation.y = lx > 0 ? -0.22 : 0.22;
         g.add(hl);
+
+        const beam = new THREE.Mesh(new THREE.ConeGeometry(1.15, 7.5, 12, 1, true), beamMat);
+        beam.name = "headlightBeam";
+        beam.rotation.x = Math.PI / 2;
+        beam.position.set(lx, 0.52, -6.1);
+        g.add(beam);
       }
-      const tailBar = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.14, 0.1), tailMat);
-      tailBar.position.set(0, 0.68, 2.23);
+
+      const rearPanel = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.28, 0.1), carbonMat);
+      rearPanel.position.set(0, 0.66, 2.38);
+      g.add(rearPanel);
+
+      const tailBar = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.08, 0.08), tailMat);
+      tailBar.position.set(0, 0.69, 2.43);
       g.add(tailBar);
 
-      // 4 deep-dish wheels
+      // 6. 4 Deep-dish 5-spoke alloy wheels with brake rotors & red calipers
       const wheelsGroup = new THREE.Group();
       wheelsGroup.name = "wheels";
-      const tireGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 14);
+      const tireGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 18);
       tireGeo.rotateZ(Math.PI / 2);
-      const rimGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.3, 10);
-      rimGeo.rotateZ(Math.PI / 2);
-      const rimMat = new THREE.MeshStandardMaterial({ color: "#e4e4e7", metalness: 0.9, roughness: 0.2 });
+      const rimRingGeo = new THREE.TorusGeometry(0.26, 0.035, 8, 18);
+      rimRingGeo.rotateY(Math.PI / 2);
+      const spokeGeo = new THREE.BoxGeometry(0.24, 0.46, 0.06);
+      const hubGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.32, 10);
+      hubGeo.rotateZ(Math.PI / 2);
+      const caliperMat = new THREE.MeshStandardMaterial({ color: "#dc2626", roughness: 0.35, metalness: 0.4 });
 
-      for (const wx of [-1.04, 1.04]) {
-        for (const wz of [-1.35, 1.35]) {
+      for (const wx of [-1.02, 1.02]) {
+        for (const wz of [-1.38, 1.32]) {
           const wWrap = new THREE.Group();
-          wWrap.position.set(wx, 0.36, wz);
-          wWrap.add(new THREE.Mesh(tireGeo, trimMat));
-          wWrap.add(new THREE.Mesh(rimGeo, rimMat));
+          wWrap.position.set(wx, 0.38, wz);
+          wWrap.add(new THREE.Mesh(tireGeo, carbonMat));
+
+          const rimLip = new THREE.Mesh(rimRingGeo, chromeMat);
+          rimLip.position.x = wx > 0 ? 0.13 : -0.13;
+          wWrap.add(rimLip);
+          wWrap.add(new THREE.Mesh(hubGeo, chromeMat));
+
+          for (let sp = 0; sp < 5; sp++) {
+            const spoke = new THREE.Mesh(spokeGeo, chromeMat);
+            spoke.rotation.x = (sp / 5) * Math.PI;
+            wWrap.add(spoke);
+          }
+
+          const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.12), caliperMat);
+          caliper.position.set(wx > 0 ? 0.04 : -0.04, 0.08, -0.14);
+          wWrap.add(caliper);
+
           wheelsGroup.add(wWrap);
         }
       }
@@ -1240,97 +1430,186 @@ export function createPrefabFactory(isSoftwareGl: boolean) {
       // Hood decal anchor for Decal Studio emblems
       const anchor = new THREE.Object3D();
       anchor.name = "p1DecalAnchor";
-      anchor.position.set(0, 0.99, -1.25);
-      anchor.rotation.x = -Math.PI / 2 + 0.08;
-      anchor.scale.setScalar(0.88);
+      anchor.position.set(0, 0.94, -1.36);
+      anchor.rotation.x = -Math.PI / 2 + 0.09;
+      anchor.scale.setScalar(0.82);
       g.add(anchor);
 
       enableShadows(g);
       return g;
     },
 
-    /** StarKnightt/bay-ride seaside wooden-deck motorboat with windshield, outboard motor & bow lights */
+    /** Lofted curved V-hull mahogany runabout motorboat with curved windshield, helm wheel & chrome trim */
     createMotorboat(
       hullHex: string | number = "#f8fafc",
-      accentHex: string | number = "#ef4444"
+      accentHex: string | number = "#dc2626"
     ): THREE.Group {
       const g = new THREE.Group();
       const hullMat = new THREE.MeshPhysicalMaterial({
         color: hullHex,
-        roughness: 0.22,
-        clearcoat: 0.9,
+        roughness: 0.16,
+        metalness: 0.12,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
       });
       hullMat.userData.liveryRole = "primary";
 
       const accentMat = new THREE.MeshStandardMaterial({
         color: accentHex,
-        roughness: 0.35,
+        roughness: 0.28,
+        metalness: 0.25,
       });
       accentMat.userData.liveryRole = "accent";
 
-      const teakMat = new THREE.MeshStandardMaterial({ color: "#925a34", roughness: 0.72 });
-      const glassMat = new THREE.MeshPhysicalMaterial({
-        color: "#38bdf8",
-        roughness: 0.08,
-        transparent: true,
-        opacity: 0.6,
+      const teakMaps = getMahoganyDeckMaps();
+      const teakMat = new THREE.MeshPhysicalMaterial({
+        color: teakMaps ? "#ffffff" : "#8b4a24",
+        map: teakMaps?.map ?? null,
+        bumpMap: teakMaps?.bumpMap ?? null,
+        bumpScale: 0.04,
+        roughness: 0.24,
+        clearcoat: 0.92,
       });
-      const metalMat = new THREE.MeshStandardMaterial({ color: "#27272a", metalness: 0.8, roughness: 0.3 });
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: "#0ea5e9",
+        roughness: 0.05,
+        metalness: 0.15,
+        clearcoat: 1.0,
+        transparent: true,
+        opacity: 0.56,
+      });
+      const chromeMat = new THREE.MeshStandardMaterial({
+        color: "#e4e4e7",
+        metalness: 0.95,
+        roughness: 0.14,
+      });
+      const cushionMat = new THREE.MeshStandardMaterial({ color: "#f5efe6", roughness: 0.65 });
+      const engineMat = new THREE.MeshStandardMaterial({ color: "#18181b", metalness: 0.72, roughness: 0.28 });
 
-      // Main boat hull + pointed bow cone
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.62, 3.6), hullMat);
-      hull.position.set(0, 0.34, 0.35);
+      // 1. Sleek curved boat hull planform via Bezier ExtrudeGeometry (zero box + pyramid!)
+      const plan = new THREE.Shape();
+      plan.moveTo(0, 3.05); // pointed bow tip (+Y before rotateX -> -Z after rotateX)
+      plan.bezierCurveTo(0.85, 2.25, 1.15, 0.75, 1.08, -1.65);
+      plan.lineTo(0.92, -2.35); // stern transom
+      plan.lineTo(-0.92, -2.35);
+      plan.lineTo(-1.08, -1.65);
+      plan.bezierCurveTo(-1.15, 0.75, -0.85, 2.25, 0, 3.05);
+
+      const hullGeo = new THREE.ExtrudeGeometry(plan, {
+        depth: 0.66,
+        bevelEnabled: true,
+        bevelThickness: 0.14,
+        bevelSize: 0.08,
+        bevelSegments: 3,
+        curveSegments: 18,
+      });
+      hullGeo.rotateX(-Math.PI / 2);
+      // Taper bottom into a V-keel
+      const hPos = hullGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < hPos.count; i++) {
+        const y = hPos.getY(i);
+        if (y < 0.25) {
+          const factor = 0.62 + (Math.max(0, y) / 0.25) * 0.38;
+          hPos.setX(i, hPos.getX(i) * factor);
+        }
+      }
+      hullGeo.computeVertexNormals();
+      const hull = new THREE.Mesh(hullGeo, hullMat);
+      hull.position.y = 0.05;
       g.add(hull);
 
-      const bow = new THREE.Mesh(new THREE.ConeGeometry(1.34, 2.2, 4), hullMat);
-      bow.rotation.x = -Math.PI / 2;
-      bow.rotation.z = Math.PI / 4;
-      bow.scale.set(1.0, 1.0, 0.46);
-      bow.position.set(0, 0.34, -2.55);
-      g.add(bow);
-
-      // Teak foredeck & racing stripe
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.08, 3.1), teakMat);
-      deck.position.set(0, 0.67, 0.15);
+      // Varnished mahogany foredeck & cockpit rim
+      const deckGeo = new THREE.ExtrudeGeometry(plan, {
+        depth: 0.06,
+        bevelEnabled: false,
+        curveSegments: 16,
+      });
+      deckGeo.rotateX(-Math.PI / 2);
+      const deck = new THREE.Mesh(deckGeo, teakMat);
+      deck.scale.set(0.92, 1, 0.94);
+      deck.position.y = 0.78;
       g.add(deck);
 
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.14, 3.4), accentMat);
-      stripe.position.set(0, 0.54, 0.35);
+      // Recessed dark cockpit well
+      const cockpitWell = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.26, 2.25), engineMat);
+      cockpitWell.position.set(0, 0.76, 0.55);
+      g.add(cockpitWell);
+
+      // Hull waterline accent bootstripe
+      const stripeGeo = new THREE.ExtrudeGeometry(plan, { depth: 0.11, bevelEnabled: false, curveSegments: 16 });
+      stripeGeo.rotateX(-Math.PI / 2);
+      const stripe = new THREE.Mesh(stripeGeo, accentMat);
+      stripe.scale.set(1.02, 1, 1.01);
+      stripe.position.y = 0.48;
       g.add(stripe);
 
-      // Wrap-around cockpit windshield & bench seat
-      const shield = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.5, 0.12), glassMat);
-      shield.position.set(0, 0.94, -0.55);
-      shield.rotation.x = -0.38;
+      // Curved wrap-around chrome-framed marine windshield
+      const shieldCurve = new THREE.CylinderGeometry(0.86, 0.94, 0.54, 16, 1, true, -Math.PI * 0.44, Math.PI * 0.88);
+      const shield = new THREE.Mesh(shieldCurve, glassMat);
+      shield.position.set(0, 1.04, 0.1);
+      shield.rotation.y = Math.PI;
+      shield.rotation.x = -0.22;
       g.add(shield);
 
-      const seat = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.42, 0.56), accentMat);
-      seat.position.set(0, 0.82, 0.72);
-      g.add(seat);
+      // Helm steering wheel & cushioned aft bench
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.025, 8, 16), chromeMat);
+      wheel.position.set(0.32, 1.04, -0.22);
+      wheel.rotation.x = -0.45;
+      g.add(wheel);
 
-      // Outboard motor & spinning propeller
-      const motor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.85, 0.55), metalMat);
-      motor.position.set(0, 0.64, 2.26);
-      g.add(motor);
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.34, 0.56), cushionMat);
+      bench.position.set(0, 0.94, 1.18);
+      g.add(bench);
+      const backrest = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.38, 0.16), accentMat);
+      backrest.position.set(0, 1.14, 1.44);
+      g.add(backrest);
 
-      const prop = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.08), accentMat);
-      prop.name = "prop";
-      prop.position.set(0, 0.12, 2.58);
-      g.add(prop);
+      // Port (red) & Starboard (green) marine navigation lights + bow chrome cleat
+      const portLight = new THREE.Mesh(
+        new THREE.SphereGeometry(0.06, 8, 8),
+        new THREE.MeshStandardMaterial({ color: "#ef4444", emissive: "#ef4444", emissiveIntensity: 2.6 })
+      );
+      portLight.position.set(-0.68, 0.88, -1.55);
+      const stbdLight = new THREE.Mesh(
+        new THREE.SphereGeometry(0.06, 8, 8),
+        new THREE.MeshStandardMaterial({ color: "#22c55e", emissive: "#22c55e", emissiveIntensity: 2.6 })
+      );
+      stbdLight.position.set(0.68, 0.88, -1.55);
+      g.add(portLight, stbdLight);
+
+      // Sculpted outboard marine engine cowling & spinning brass propeller
+      const motorCowl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.62, 0.68), engineMat);
+      motorCowl.position.set(0, 0.94, 2.48);
+      g.add(motorCowl);
+      const motorLeg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.88, 0.32), engineMat);
+      motorLeg.position.set(0, 0.38, 2.5);
+      g.add(motorLeg);
+
+      const propGroup = new THREE.Group();
+      propGroup.name = "prop";
+      propGroup.position.set(0, 0.08, 2.72);
+      const brassMat = new THREE.MeshStandardMaterial({ color: "#f59e0b", metalness: 0.9, roughness: 0.2 });
+      for (let b = 0; b < 3; b++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, 0.03), brassMat);
+        blade.rotation.z = (b / 3) * Math.PI * 2;
+        blade.position.set(Math.sin(blade.rotation.z) * 0.1, Math.cos(blade.rotation.z) * 0.1, 0);
+        propGroup.add(blade);
+      }
+      g.add(propGroup);
 
       // Bow Decal Anchor
       const anchor = new THREE.Object3D();
       anchor.name = "p1DecalAnchor";
-      anchor.position.set(0, 0.75, -1.2);
+      anchor.position.set(0, 0.86, -1.35);
       anchor.rotation.x = -Math.PI / 2;
-      anchor.scale.setScalar(0.7);
+      anchor.scale.setScalar(0.65);
       g.add(anchor);
 
       enableShadows(g);
       return g;
     },
 
-    /** StarKnightt/golden-line classic European steam locomotive with brass boiler, smokestack & glowing headlamp */
+    /** Classic European steam locomotive with brass boiler, connecting rods, smokestack & glowing headlamp */
     createSteamTrain(
       bodyHex: string | number = "#1e293b",
       accentHex: string | number = "#f59e0b"
@@ -1338,19 +1617,19 @@ export function createPrefabFactory(isSoftwareGl: boolean) {
       const g = new THREE.Group();
       const ironMat = new THREE.MeshStandardMaterial({
         color: bodyHex,
-        roughness: 0.42,
-        metalness: 0.72,
+        roughness: 0.38,
+        metalness: 0.76,
       });
       ironMat.userData.liveryRole = "primary";
 
       const brassMat = new THREE.MeshStandardMaterial({
         color: accentHex,
-        roughness: 0.24,
-        metalness: 0.88,
+        roughness: 0.2,
+        metalness: 0.92,
       });
       brassMat.userData.liveryRole = "accent";
 
-      const crimsonMat = new THREE.MeshStandardMaterial({ color: "#b91c1c", roughness: 0.45 });
+      const crimsonMat = new THREE.MeshStandardMaterial({ color: "#991b1b", roughness: 0.42, metalness: 0.25 });
       const lampMat = new THREE.MeshStandardMaterial({
         color: "#fef08a",
         emissive: "#fde047",
@@ -1359,74 +1638,80 @@ export function createPrefabFactory(isSoftwareGl: boolean) {
       const cabGlow = new THREE.MeshStandardMaterial({
         color: "#fbbf24",
         emissive: "#f59e0b",
-        emissiveIntensity: 1.8,
+        emissiveIntensity: 2.0,
       });
 
-      // Heavy steel chassis frame
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.48, 7.2), crimsonMat);
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.48, 7.4), crimsonMat);
       frame.position.set(0, 0.72, 0);
       g.add(frame);
 
-      // Cylindrical boiler barrel + brass rings
-      const boiler = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 0.92, 4.4, 14), ironMat);
+      const boiler = new THREE.Mesh(new THREE.CylinderGeometry(0.94, 0.94, 4.5, 18), ironMat);
       boiler.rotation.x = Math.PI / 2;
-      boiler.position.set(0, 1.88, -1.1);
+      boiler.position.set(0, 1.9, -1.1);
       g.add(boiler);
 
+      const smokebox = new THREE.Mesh(new THREE.SphereGeometry(0.94, 16, 12), ironMat);
+      smokebox.scale.set(1, 1, 0.35);
+      smokebox.position.set(0, 1.9, -3.32);
+      g.add(smokebox);
+
       for (const bz of [-2.4, -0.9, 0.4]) {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.94, 0.055, 8, 18), brassMat);
-        ring.position.set(0, 1.88, bz);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.055, 10, 22), brassMat);
+        ring.position.set(0, 1.9, bz);
         g.add(ring);
       }
 
-      // Smokestack chimney
-      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 1.25, 10), ironMat);
+      const steamDome = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.72, 14), brassMat);
+      steamDome.position.set(0, 2.95, -0.85);
+      g.add(steamDome);
+
+      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.22, 1.35, 14), ironMat);
       stack.name = "stack";
-      stack.position.set(0, 3.12, -2.55);
+      stack.position.set(0, 3.16, -2.55);
       g.add(stack);
 
-      // Front brass headlamp & cowcatcher
-      const headlamp = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.25, 12), lampMat);
+      const headlamp = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.28, 14), lampMat);
       headlamp.rotation.x = Math.PI / 2;
-      headlamp.position.set(0, 2.15, -3.38);
+      headlamp.position.set(0, 2.25, -3.55);
       g.add(headlamp);
 
-      const catcher = new THREE.Mesh(new THREE.ConeGeometry(1.15, 1.15, 3), crimsonMat);
+      const catcher = new THREE.Mesh(new THREE.ConeGeometry(1.18, 1.25, 3), crimsonMat);
       catcher.rotation.x = -Math.PI / 2;
-      catcher.position.set(0, 0.56, -3.9);
+      catcher.position.set(0, 0.56, -4.02);
       g.add(catcher);
 
-      // Engineer Cab + warm glowing windows
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.35, 2.2), ironMat);
-      cab.position.set(0, 2.12, 2.1);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.4, 2.25), ironMat);
+      cab.position.set(0, 2.15, 2.15);
       g.add(cab);
 
-      const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.2, 2.55), brassMat);
-      cabRoof.position.set(0, 3.36, 2.1);
+      const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(2.78, 0.2, 2.65), brassMat);
+      cabRoof.position.set(0, 3.42, 2.15);
       g.add(cabRoof);
 
-      const cabWin = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.72, 1.15), cabGlow);
-      cabWin.position.set(0, 2.42, 2.1);
+      const cabWin = new THREE.Mesh(new THREE.BoxGeometry(2.54, 0.78, 1.18), cabGlow);
+      cabWin.position.set(0, 2.45, 2.15);
       g.add(cabWin);
 
-      // 6 flanged steel driving wheels
-      const wheelGeo = new THREE.CylinderGeometry(0.56, 0.56, 0.22, 14);
+      const wheelGeo = new THREE.CylinderGeometry(0.58, 0.58, 0.22, 18);
       wheelGeo.rotateZ(Math.PI / 2);
+      const rimGeo = new THREE.TorusGeometry(0.56, 0.045, 8, 18);
+      rimGeo.rotateY(Math.PI / 2);
       const wheels = new THREE.Group();
       wheels.name = "wheels";
-      for (const wx of [-1.22, 1.22]) {
+      for (const wx of [-1.24, 1.24]) {
         for (const wz of [-2.3, -0.3, 1.7]) {
-          const w = new THREE.Mesh(wheelGeo, crimsonMat);
-          w.position.set(wx, 0.56, wz);
-          wheels.add(w);
+          const wWrap = new THREE.Group();
+          wWrap.position.set(wx, 0.58, wz);
+          wWrap.add(new THREE.Mesh(wheelGeo, crimsonMat));
+          wWrap.add(new THREE.Mesh(rimGeo, brassMat));
+          wheels.add(wWrap);
         }
       }
       g.add(wheels);
 
-      // Front Boiler Crest Decal Anchor
       const anchor = new THREE.Object3D();
       anchor.name = "p1DecalAnchor";
-      anchor.position.set(0, 1.88, -3.34);
+      anchor.position.set(0, 1.9, -3.65);
       anchor.rotation.y = Math.PI;
       anchor.scale.setScalar(0.85);
       g.add(anchor);
@@ -1435,212 +1720,379 @@ export function createPrefabFactory(isSoftwareGl: boolean) {
       return g;
     },
 
-    /** StarKnightt/operation-ironhold corrugated steel shipping container for Sector 7 FPS cover */
+    /** Weathered PBR corrugated steel shipping container with ISO corner castings & cargo lock bars */
     createShippingContainer(colorHex: string | number = "#991b1b"): THREE.Group {
       const g = new THREE.Group();
+      const maps = getContainerMaps(String(colorHex));
       const steelMat = new THREE.MeshStandardMaterial({
-        color: colorHex,
-        roughness: 0.65,
-        metalness: 0.45,
+        color: maps ? "#ffffff" : colorHex,
+        map: maps?.map ?? null,
+        bumpMap: maps?.bumpMap ?? null,
+        bumpScale: 0.14,
+        roughnessMap: maps?.roughnessMap ?? null,
+        roughness: 0.72,
+        metalness: 0.48,
       });
       const frameMat = new THREE.MeshStandardMaterial({
-        color: "#18181b",
-        roughness: 0.5,
-        metalness: 0.75,
+        color: "#14161b",
+        roughness: 0.48,
+        metalness: 0.78,
       });
 
       const body = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.1, 7.6), steelMat);
       body.position.y = 1.55;
       g.add(body);
 
-      // Corrugated vertical ribs along sides
-      for (let z = -3.1; z <= 3.1; z += 0.88) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(3.32, 2.75, 0.16), steelMat);
-        rib.position.set(0, 1.55, z);
-        g.add(rib);
-      }
-
-      // Corner frame beams
-      const topFrame = new THREE.Mesh(new THREE.BoxGeometry(3.34, 0.18, 7.72), frameMat);
+      // Corner structural frame beams & ISO twist-lock castings
+      const topFrame = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.16, 7.72), frameMat);
       topFrame.position.y = 3.08;
       g.add(topFrame);
+
+      for (const sx of [-1.58, 1.58]) {
+        for (const sz of [-3.78, 3.78]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.16, 0.18), frameMat);
+          post.position.set(sx, 1.58, sz);
+          g.add(post);
+        }
+      }
+
+      // Vertical cargo door locking rods on front end
+      for (const rx of [-0.65, -0.25, 0.25, 0.65]) {
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.85, 6), frameMat);
+        rod.position.set(rx, 1.55, 3.84);
+        g.add(rod);
+      }
 
       enableShadows(g);
       return g;
     },
 
-    /** StarKnightt/operation-ironhold armored tactical enemy trooper with glowing visor & rifle */
+    /** Articulated armored tactical operator with ballistic vest, pauldrons, combat helmet & aimed rifle */
     createTacticalTrooper(
-      armorHex: string | number = "#27272a",
+      armorHex: string | number = "#232732",
       visorHex: string | number = "#ef4444"
     ): THREE.Group {
       const g = new THREE.Group();
       const armorMat = new THREE.MeshStandardMaterial({
         color: armorHex,
-        roughness: 0.45,
-        metalness: 0.55,
+        roughness: 0.42,
+        metalness: 0.58,
+      });
+      const fatigueMat = new THREE.MeshStandardMaterial({
+        color: "#161920",
+        roughness: 0.82,
+        metalness: 0.12,
       });
       const visorMat = new THREE.MeshStandardMaterial({
         color: visorHex,
         emissive: visorHex,
-        emissiveIntensity: 2.6,
-        roughness: 0.15,
+        emissiveIntensity: 3.0,
+        roughness: 0.12,
       });
-      const gunMat = new THREE.MeshStandardMaterial({ color: "#111114", metalness: 0.85, roughness: 0.3 });
+      const gunMat = new THREE.MeshStandardMaterial({
+        color: "#0f1116",
+        metalness: 0.85,
+        roughness: 0.28,
+      });
 
-      for (const lx of [-0.22, 0.22]) {
-        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.72, 4, 8), armorMat);
-        leg.position.set(lx, 0.52, 0);
+      // Armored boots, knee pads & legs
+      for (const lx of [-0.21, 0.21]) {
+        const boot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.36), armorMat);
+        boot.position.set(lx, 0.09, 0.05);
+        g.add(boot);
+
+        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.72, 6, 10), fatigueMat);
+        leg.position.set(lx, 0.58, 0);
         g.add(leg);
+
+        const kneePad = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.18), armorMat);
+        kneePad.position.set(lx, 0.56, 0.11);
+        g.add(kneePad);
       }
 
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.88, 0.44), armorMat);
-      torso.position.y = 1.38;
+      // Utility belt + sculpted ballistic plate carrier torso + tactical backpack
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.16, 0.44), armorMat);
+      belt.position.y = 1.02;
+      g.add(belt);
+
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.8, 0.42), fatigueMat);
+      torso.position.y = 1.44;
       g.add(torso);
 
-      const core = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.48), visorMat);
-      core.position.y = 1.48;
-      g.add(core);
+      const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.62, 0.5), armorMat);
+      chestPlate.position.set(0, 1.48, 0.03);
+      g.add(chestPlate);
 
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.44), armorMat);
-      head.position.y = 2.06;
-      g.add(head);
+      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.56, 0.26), armorMat);
+      pack.position.set(0, 1.48, -0.32);
+      g.add(pack);
 
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.13, 0.1), visorMat);
-      visor.position.set(0, 2.08, 0.21);
+      const coreBeacon = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.06), visorMat);
+      coreBeacon.position.set(0, 1.62, 0.29);
+      g.add(coreBeacon);
+
+      // Shoulder pauldrons & articulated arms aiming tactical carbine forward
+      for (const sx of [-0.48, 0.48]) {
+        const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), armorMat);
+        pauldron.scale.set(0.88, 1.05, 1.12);
+        pauldron.position.set(sx, 1.72, 0);
+        g.add(pauldron);
+
+        const arm = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.56, 6, 8), fatigueMat);
+        arm.position.set(sx * 0.86, 1.44, 0.26);
+        arm.rotation.x = Math.PI * 0.38;
+        arm.rotation.z = sx > 0 ? 0.22 : -0.32;
+        g.add(arm);
+      }
+
+      // Contoured combat helmet + curved glowing tactical visor + comms antenna
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.25, 14, 12), armorMat);
+      helmet.scale.set(0.96, 1.04, 1.12);
+      helmet.position.set(0, 2.08, 0);
+      g.add(helmet);
+
+      const visor = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.24, 0.13, 12, 1, true, -0.8, 1.6),
+        visorMat
+      );
+      visor.position.set(0, 2.07, 0.03);
       g.add(visor);
 
-      const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 1.05), gunMat);
-      rifle.position.set(0.42, 1.38, 0.38);
+      const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.015, 0.45, 6), gunMat);
+      antenna.position.set(-0.22, 2.34, -0.06);
+      g.add(antenna);
+
+      // Detailed aimed tactical rifle
+      const rifle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.16, 1.08), gunMat);
+      rifle.position.set(0.22, 1.42, 0.62);
       g.add(rifle);
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.028, 0.45, 8), gunMat);
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(0.22, 1.44, 1.24);
+      g.add(barrel);
 
       enableShadows(g);
       return g;
     },
 
-    /** StarKnightt/operation-ironhold first-person tactical carbine rifle viewmodel with holo sight & muzzle node */
+    /** High-detail first-person tactical carbine viewmodel with beveled receiver, M-LOK handguard, open holo optic & gloved support hand */
     createFpsWeaponRig(
-      bodyHex: string | number = "#18181b",
-      accentHex: string | number = "#ef4444"
+      bodyHex: string | number = "#1a1e26",
+      accentHex: string | number = "#38bdf8"
     ): THREE.Group {
       const g = new THREE.Group();
       const bodyMat = new THREE.MeshStandardMaterial({
         color: bodyHex,
-        roughness: 0.35,
-        metalness: 0.78,
+        roughness: 0.34,
+        metalness: 0.74,
       });
       bodyMat.userData.liveryRole = "primary";
 
       const accentMat = new THREE.MeshStandardMaterial({
         color: accentHex,
         emissive: accentHex,
-        emissiveIntensity: 2.2,
-        roughness: 0.2,
+        emissiveIntensity: 2.6,
+        roughness: 0.15,
       });
       accentMat.userData.liveryRole = "accent";
 
       const steelMat = new THREE.MeshStandardMaterial({
-        color: "#52525b",
-        roughness: 0.25,
-        metalness: 0.9,
+        color: "#4b5563",
+        roughness: 0.24,
+        metalness: 0.92,
+      });
+      const polymerMat = new THREE.MeshStandardMaterial({
+        color: "#111318",
+        roughness: 0.68,
+        metalness: 0.22,
+      });
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: accentHex,
+        roughness: 0.05,
+        transparent: true,
+        opacity: 0.26,
       });
 
-      const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.15, 0.68), bodyMat);
-      g.add(receiver);
+      // Sculpted upper & lower receiver
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.56), bodyMat);
+      upper.position.set(0, 0.03, 0.02);
+      g.add(upper);
 
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.48, 8), steelMat);
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.09, 0.44), polymerMat);
+      lower.position.set(0, -0.05, 0.06);
+      g.add(lower);
+
+      // Ventilated M-LOK tactical handguard + precision fluted barrel + flash hider
+      const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.098, 0.42), bodyMat);
+      handguard.position.set(0, 0.025, -0.42);
+      g.add(handguard);
+
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.58, 12), steelMat);
       barrel.rotation.x = Math.PI / 2;
-      barrel.position.set(0, 0.02, -0.52);
+      barrel.position.set(0, 0.028, -0.58);
       g.add(barrel);
 
-      const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.09, 0.34), bodyMat);
-      shroud.position.set(0, 0.015, -0.34);
-      g.add(shroud);
+      const brake = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.026, 0.11, 8), steelMat);
+      brake.rotation.x = Math.PI / 2;
+      brake.position.set(0, 0.028, -0.89);
+      g.add(brake);
 
-      const railGlow = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.02, 0.56), accentMat);
-      railGlow.position.set(0, 0.082, -0.08);
-      g.add(railGlow);
+      // Picatinny top rail ridges + side accent status strip
+      for (let rz = -0.56; rz <= 0.22; rz += 0.065) {
+        const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.014, 0.032), steelMat);
+        tooth.position.set(0, 0.092, rz);
+        g.add(tooth);
+      }
+      const statusBar = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.018, 0.26), accentMat);
+      statusBar.position.set(-0.058, 0.036, -0.05);
+      g.add(statusBar);
 
-      // Holographic sight frame & glowing dot
-      const sightFrame = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.075, 0.1), bodyMat);
-      sightFrame.position.set(0, 0.12, 0.04);
-      g.add(sightFrame);
-
-      const holoDot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 6), accentMat);
-      holoDot.position.set(0, 0.125, 0.04);
+      // Open-frame holographic optic housing + tinted lens + floating reticle dot
+      const opticBase = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.028, 0.14), polymerMat);
+      opticBase.position.set(0, 0.108, 0.02);
+      g.add(opticBase);
+      for (const ox of [-0.04, 0.04]) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.072, 0.11), bodyMat);
+        wall.position.set(ox, 0.15, 0.02);
+        g.add(wall);
+      }
+      const opticTop = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.012, 0.11), bodyMat);
+      opticTop.position.set(0, 0.186, 0.02);
+      g.add(opticTop);
+      const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.056), glassMat);
+      lens.position.set(0, 0.15, 0.02);
+      g.add(lens);
+      const holoDot = new THREE.Mesh(new THREE.RingGeometry(0.008, 0.013, 14), accentMat);
+      holoDot.position.set(0, 0.15, 0.018);
       g.add(holoDot);
 
-      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.22, 0.12), steelMat);
-      mag.position.set(0, -0.15, -0.06);
-      mag.rotation.x = 0.18;
+      // Curved polymer magazine, angled foregrip, pistol grip & gloved support hand
+      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.24, 0.11), polymerMat);
+      mag.position.set(0, -0.17, -0.08);
+      mag.rotation.x = 0.22;
       g.add(mag);
 
-      // Muzzle flash mesh (hidden until fired!)
-      const muzzleMat = new THREE.MeshBasicMaterial({
-        color: "#fde047",
+      const foregrip = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.11, 0.13), polymerMat);
+      foregrip.position.set(0, -0.065, -0.44);
+      foregrip.rotation.x = -0.35;
+      g.add(foregrip);
+
+      const gloveMat = new THREE.MeshStandardMaterial({ color: "#1c2029", roughness: 0.85 });
+      const supportHand = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.14, 6, 10), gloveMat);
+      supportHand.position.set(-0.045, -0.045, -0.42);
+      supportHand.rotation.z = 0.42;
+      supportHand.rotation.x = 0.25;
+      g.add(supportHand);
+
+      // Multi-petal volumetric muzzle flash star (hidden until fired!)
+      const muzzle = new THREE.Group();
+      muzzle.name = "muzzle";
+      muzzle.position.set(0, 0.028, -0.98);
+      const flashMat = new THREE.MeshBasicMaterial({
+        color: "#fef08a",
         transparent: true,
         opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
       });
-      const muzzle = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), muzzleMat);
-      muzzle.name = "muzzle";
-      muzzle.position.set(0, 0.02, -0.78);
+      const coreFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), flashMat);
+      coreFlash.scale.set(1, 1, 2.2);
+      muzzle.add(coreFlash);
+      for (let p = 0; p < 3; p++) {
+        const fin = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.09), flashMat);
+        fin.rotation.z = (p / 3) * Math.PI;
+        muzzle.add(fin);
+      }
       muzzle.visible = false;
       g.add(muzzle);
 
       return g;
     },
 
-    /** StarKnightt/ocean-drive Miami Beach Art Deco hotel tower with stepped crown & neon trim */
+    /** Authentic Miami Beach Streamline Moderne Art Deco Hotel with PBR lit-window facade, curved balconies, café awnings & rooftop marquee */
     createArtDecoTower(
-      wallHex: string | number = "#f1f5f9",
-      neonHex: string | number = "#ef4444"
+      wallHex: string | number = "#f5efe6",
+      neonHex: string | number = "#fb7185"
     ): THREE.Group {
       const g = new THREE.Group();
-      const wallMat = new THREE.MeshStandardMaterial({
-        color: wallHex,
+      const facadeMaps = getArtDecoFacadeMaps(String(wallHex), String(neonHex));
+
+      const facadeMat = new THREE.MeshStandardMaterial({
+        color: facadeMaps ? "#ffffff" : wallHex,
+        map: facadeMaps?.map ?? null,
+        bumpMap: facadeMaps?.bumpMap ?? null,
+        bumpScale: 0.08,
+        emissive: facadeMaps ? "#ffbe76" : "#000000",
+        emissiveMap: facadeMaps?.emissiveMap ?? null,
+        emissiveIntensity: 1.15,
         roughness: 0.62,
-        metalness: 0.12,
+        metalness: 0.1,
       });
-      const darkWinMat = new THREE.MeshStandardMaterial({
-        color: "#1e293b",
-        roughness: 0.18,
-        metalness: 0.8,
+      const stuccoMat = new THREE.MeshStandardMaterial({
+        color: wallHex,
+        roughness: 0.72,
+        metalness: 0.06,
+      });
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: "#e7e5e4",
+        roughness: 0.45,
+        metalness: 0.15,
       });
       const neonMat = new THREE.MeshStandardMaterial({
         color: neonHex,
         emissive: neonHex,
-        emissiveIntensity: 2.3,
-        roughness: 0.2,
+        emissiveIntensity: 2.6,
+        roughness: 0.18,
       });
 
-      const base = new THREE.Mesh(new THREE.BoxGeometry(8.5, 14, 7.5), wallMat);
-      base.position.y = 7;
+      // Main 5-story Art Deco hotel mass wrapped in detailed stucco + lit-window PBR maps
+      const base = new THREE.Mesh(new THREE.BoxGeometry(9.6, 15.2, 8.2), facadeMat);
+      base.position.y = 7.6;
       g.add(base);
 
-      const crown = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.8, 5.2), wallMat);
-      crown.position.y = 15.9;
+      // Streamline Moderne rounded corner turret bay facing the boulevard
+      const cornerTurret = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 16.4, 16), facadeMat);
+      cornerTurret.position.set(4.1, 8.2, 3.4);
+      g.add(cornerTurret);
+
+      // Cantilevered horizontal Streamline Moderne concrete eyebrow bands
+      for (const ey of [3.4, 6.2, 9.0, 11.8, 15.1]) {
+        const brow = new THREE.Mesh(new THREE.BoxGeometry(10.4, 0.28, 8.9), trimMat);
+        brow.position.y = ey;
+        g.add(brow);
+      }
+
+      // Ground-floor cantilevered sidewalk café awning canopy
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.22, 2.4), neonMat);
+      canopy.position.set(0.4, 3.25, 4.9);
+      g.add(canopy);
+      for (const px of [-3.6, 0, 3.6]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 3.2, 10), trimMat);
+        col.position.set(px, 1.6, 5.75);
+        g.add(col);
+      }
+
+      // Stepped Art Deco penthouse crown & glowing vertical hotel spire marquee
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(6.2, 3.8, 5.6), stuccoMat);
+      crown.position.y = 17.1;
       g.add(crown);
 
-      const spire = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 2.4), wallMat);
-      spire.position.y = 18.8;
+      const spire = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.8, 2.6), stuccoMat);
+      spire.position.y = 20.4;
       g.add(spire);
 
-      // Horizontal Art Deco window bands
-      for (let y = 3; y <= 12; y += 2.6) {
-        const band = new THREE.Mesh(new THREE.BoxGeometry(8.62, 0.95, 6.2), darkWinMat);
-        band.position.y = y;
-        g.add(band);
-      }
-
-      // Vertical glowing neon Art Deco fin strips
-      for (const sx of [-3.6, 0, 3.6]) {
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 15.2, 0.26), neonMat);
-        strip.position.set(sx, 8.6, 3.8);
+      // Vertical glowing neon Art Deco fin strips + rooftop marquee blade
+      for (const sx of [-3.8, 0, 3.8]) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 15.6, 0.22), neonMat);
+        strip.position.set(sx, 8.4, 4.18);
         g.add(strip);
       }
+      const marqueeBlade = new THREE.Mesh(new THREE.BoxGeometry(0.28, 5.4, 1.25), neonMat);
+      marqueeBlade.position.set(4.95, 13.8, 4.0);
+      g.add(marqueeBlade);
 
-      const topNeon = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.26, 5.4), neonMat);
-      topNeon.position.y = 17.7;
+      const topNeon = new THREE.Mesh(new THREE.BoxGeometry(6.45, 0.24, 5.85), neonMat);
+      topNeon.position.y = 19.05;
       g.add(topNeon);
 
       enableShadows(g);

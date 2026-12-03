@@ -118,8 +118,8 @@ export function getDefaultDecalForBlueprint(blueprint: Game3DBlueprint): GameDec
     primaryColor: blueprint.accentColor || "#ef4444",
     accentColor: blueprint.secondaryColor || "#f59e0b",
     glowIntensity: 0.85,
-    showFloorDecal: true,
-    showHoloBanners: true,
+    showFloorDecal: false,
+    showHoloBanners: false,
     showHeroLivery: true,
   };
 }

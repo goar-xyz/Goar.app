@@ -4,6 +4,8 @@ import type {
   ExplorerControllerBehavior,
   FpsControllerBehavior,
   HomingChaserBehavior,
+  HoverSpringRigBehavior,
+  KnockbackSolverBehavior,
   PlatformerBodyBehavior,
   SkateControllerBehavior,
   StudioBehaviors,
@@ -84,6 +86,7 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
           body.jumpBufferTimer = 0;
         },
       };
+      (body as unknown as { update: typeof body.step }).update = body.step;
       return body;
     },
 
@@ -146,6 +149,7 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
           lastHeading = 0;
         },
       };
+      (motor as unknown as { update: typeof motor.step }).update = motor.step;
       return motor;
     },
 
@@ -232,6 +236,7 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
           chaser.vz = 0;
         },
       };
+      (chaser as unknown as { update: typeof chaser.step }).update = chaser.step;
       return chaser;
     },
 
@@ -376,6 +381,7 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
           coyoteTimer = 0;
         },
       };
+      (ctrl as unknown as { update: typeof ctrl.step }).update = ctrl.step;
       return ctrl;
     },
 
@@ -533,6 +539,7 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
           skate.trickCount = 0;
         },
       };
+      (skate as unknown as { update: typeof skate.step }).update = skate.step;
       return skate;
     },
 
@@ -651,6 +658,7 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
           fps.bobPhase = 0;
         },
       };
+      (fps as unknown as { update: typeof fps.step }).update = fps.step;
       return fps;
     },
 
@@ -751,6 +759,7 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
           prevSpeed = 16;
         },
       };
+      (car as unknown as { update: typeof car.step }).update = car.step;
       return car;
     },
 
@@ -773,10 +782,17 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
         heading: 0,
         speed: 8,
         rudder: 0,
+        boostEnergy: 100,
         step(dt, elapsed, input, waterLevel = 0) {
-          const targetTop = input.boost ? boostSpeed : maxSpeed;
-          if (input.throttle > 0 || input.boost) {
-            boat.speed = Math.min(targetTop, boat.speed + (input.boost ? accel * 1.6 : accel) * dt);
+          const wantsBoost = Boolean(input.boost) && boat.boostEnergy > 4;
+          if (wantsBoost) {
+            boat.boostEnergy = Math.max(0, boat.boostEnergy - dt * 28);
+          } else {
+            boat.boostEnergy = Math.min(100, boat.boostEnergy + dt * 14);
+          }
+          const targetTop = wantsBoost ? boostSpeed : maxSpeed;
+          if (input.throttle > 0 || wantsBoost) {
+            boat.speed = Math.min(targetTop, boat.speed + (wantsBoost ? accel * 1.6 : accel) * dt);
           } else if (input.throttle < 0) {
             boat.speed = Math.max(-6, boat.speed - accel * 1.2 * dt);
           } else {
@@ -813,6 +829,7 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
             pitch,
             roll,
             wakeStrength: Math.min(1, Math.abs(boat.speed) / maxSpeed),
+            boostEnergy: boat.boostEnergy,
           };
         },
         reset(x = 0, z = 28, heading = 0) {
@@ -822,8 +839,10 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
           boat.heading = heading;
           boat.speed = 8;
           boat.rudder = 0;
+          boat.boostEnergy = 100;
         },
       };
+      boat.update = boat.step;
       return boat;
     },
 
@@ -908,6 +927,97 @@ export function createStudioBehaviors(scene: THREE.Scene): StudioBehaviors {
 
       scene.add(group);
       return group;
+    },
+
+    createHoverSpringRig(opts = {}): HoverSpringRigBehavior {
+      const restHeight = opts.restHeight ?? 1.1;
+      const stiffness = opts.stiffness ?? 36;
+      const damping = opts.damping ?? 7.5;
+      const maxBank = opts.maxBank ?? 0.42;
+      const maxPitch = opts.maxPitch ?? 0.2;
+
+      const stepImpl = (
+        dt: number,
+        targetHeight: number,
+        steerInput: number,
+        accelInput: number,
+        speed01 = 1
+      ) => {
+        const desiredH = targetHeight + restHeight;
+        const force = (desiredH - rig.height) * stiffness - rig.vy * damping;
+        rig.vy += force * dt;
+        rig.height += rig.vy * dt;
+
+        const speedScale = 0.65 + 0.35 * THREE.MathUtils.clamp(speed01, 0, 1);
+        const targetRoll = -THREE.MathUtils.clamp(steerInput, -1, 1) * maxBank * speedScale;
+        const targetPitch =
+          -THREE.MathUtils.clamp(accelInput, -1, 1) * maxPitch +
+          THREE.MathUtils.clamp(rig.vy * 0.03, -0.18, 0.18);
+        rig.roll = THREE.MathUtils.damp(rig.roll, targetRoll, 9, dt);
+        rig.pitch = THREE.MathUtils.damp(rig.pitch, targetPitch, 8, dt);
+
+        return {
+          height: rig.height,
+          y: rig.height,
+          pitch: rig.pitch,
+          roll: rig.roll,
+          bank: rig.roll,
+        };
+      };
+
+      const rig: HoverSpringRigBehavior = {
+        height: restHeight,
+        vy: 0,
+        pitch: 0,
+        roll: 0,
+        step: stepImpl,
+        update: stepImpl,
+        impulse(vyImpulse) {
+          rig.vy += vyImpulse;
+        },
+        reset(h = restHeight) {
+          rig.height = h;
+          rig.vy = 0;
+          rig.pitch = 0;
+          rig.roll = 0;
+        },
+      };
+      return rig;
+    },
+
+    createKnockbackSolver(opts = {}): KnockbackSolverBehavior {
+      const drag = opts.drag ?? 10;
+      const kb: KnockbackSolverBehavior = {
+        vx: 0,
+        vz: 0,
+        invulnTimer: 0,
+        apply(dirX, dirZ, force, invulnSeconds = 0.65) {
+          if (kb.invulnTimer > 0) return false;
+          const len = Math.hypot(dirX, dirZ) || 1;
+          kb.vx = (dirX / len) * force;
+          kb.vz = (dirZ / len) * force;
+          kb.invulnTimer = invulnSeconds;
+          return true;
+        },
+        step(dt) {
+          kb.invulnTimer = Math.max(0, kb.invulnTimer - dt);
+          const dx = kb.vx * dt;
+          const dz = kb.vz * dt;
+          const damp = Math.exp(-drag * dt);
+          kb.vx *= damp;
+          kb.vz *= damp;
+          if (Math.abs(kb.vx) < 0.02) kb.vx = 0;
+          if (Math.abs(kb.vz) < 0.02) kb.vz = 0;
+          return { dx, dz, invulnerable: kb.invulnTimer > 0 };
+        },
+        reset() {
+          kb.vx = 0;
+          kb.vz = 0;
+          kb.invulnTimer = 0;
+        },
+      };
+      (kb as unknown as { update: typeof kb.step }).update = kb.step;
+      return kb;
     },
   };
 }

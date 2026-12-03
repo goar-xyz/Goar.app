@@ -4,11 +4,18 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import type { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { createStudioKit, type StudioLightingRefs } from "./studioKit";
 import { createWorldCraftKit } from "./worldCraft";
 import { getLightingPreset } from "./lightingPresets";
 import { createSkyDomeMesh } from "./proceduralTextures";
 import { platformSdk } from "./platformSdk";
+import { proceduralAudio } from "./proceduralAudio";
+import {
+  applyPostFxGradeToPass,
+  createStylizedGradePass,
+} from "./vfxPostFx";
+import { ensureMotionEngineSynced, tickMotionEngine } from "./motionStudio";
 import {
   applyHeroLiveryAndDecalToScene,
   create3DWorldDecalRig,
@@ -27,6 +34,10 @@ import {
   type HudSnapshot,
   type InputState3D,
   type PlayMode,
+  type PostFxConfig,
+  type PostFxGradeId,
+  type PostFxKit,
+  type StudioKit,
   type StudioTuningState,
 } from "./types";
 
@@ -82,6 +93,10 @@ export class ThreeGameHost {
   private renderer: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private gradePass: ShaderPass | null = null;
+  private activePostFxGrade: PostFxGradeId = "crisp";
+  private baseChromatic = 0.0006;
+  private chromaticPulse = 0;
   private bloomEnabled = true;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -91,6 +106,7 @@ export class ThreeGameHost {
 
   private trackedTextures: THREE.Texture[] = [];
   private activeGame: GameInstance3D | null = null;
+  private activeStudio: StudioKit | null = null;
   private activeBlueprint: Game3DBlueprint | null = null;
   private decalRig: THREE.Group | null = null;
   private mode: PlayMode = "attract";
@@ -110,7 +126,7 @@ export class ThreeGameHost {
   private lastRawScore = 0;
   private frameId = 0;
   private lastTime = 0;
-  // StarKnightt perf.js Adaptive Frame-Time Governor (hardware GPU interleaved quality ladder)
+  // Adaptive Frame-Time Governor (hardware GPU interleaved quality ladder)
   private frameTimeEmaMs = 16.6;
   private perfSampleCount = 0;
   private qualityTier = 0; // 0 = full DPR, 1 = 0.85x DPR, 2 = 0.7x DPR
@@ -135,6 +151,11 @@ export class ThreeGameHost {
     right: false,
     up: false,
     down: false,
+    moveX: 0,
+    moveY: 0,
+    lookX: 0,
+    lookY: 0,
+    gyroActive: false,
     action: false,
     actionPressed: false,
     special: false,
@@ -143,6 +164,11 @@ export class ThreeGameHost {
     pointerY: 0,
     pointerDown: false,
   };
+
+  private kbInput = { left: false, right: false, up: false, down: false };
+  private analogInput = { x: 0, y: 0, active: false, gyroActive: false };
+  private gpPrevAction = false;
+  private gpPrevSpecial = false;
 
   private touchSteerOrigin: { x: number; y: number } | null = null;
   private attractSwipeOrigin: { x: number; y: number; triggered: boolean } | null = null;
@@ -193,7 +219,9 @@ export class ThreeGameHost {
     pmrem.dispose();
     this.scene.environment = this.envTexture;
 
-    // Hardware GPU HDR Selective Bloom Post-Processing (strictly bypassed on software WebGL)
+    ensureMotionEngineSynced();
+
+    // Hardware GPU HDR Selective Bloom + Unified Stylized Grade Post-Processing (strictly bypassed on software WebGL)
     if (!this.isSoftwareGl) {
       try {
         const composer = new EffectComposer(this.renderer);
@@ -209,13 +237,18 @@ export class ThreeGameHost {
           0.92  // only true HDR emissives & specular highlights bloom
         );
         composer.addPass(bloomPass);
+
+        const gradePass = createStylizedGradePass();
+        composer.addPass(gradePass);
         composer.addPass(new OutputPass());
 
         this.composer = composer;
         this.bloomPass = bloomPass;
+        this.gradePass = gradePass;
       } catch {
         this.composer = null;
         this.bloomPass = null;
+        this.gradePass = null;
       }
     }
 
@@ -292,10 +325,10 @@ export class ThreeGameHost {
       e.preventDefault();
     }
 
-    if (key === "arrowleft" || key === "a") this.input.left = pressed;
-    else if (key === "arrowright" || key === "d") this.input.right = pressed;
-    else if (key === "arrowup" || key === "w") this.input.up = pressed;
-    else if (key === "arrowdown" || key === "s") this.input.down = pressed;
+    if (key === "arrowleft" || key === "a") this.kbInput.left = pressed;
+    else if (key === "arrowright" || key === "d") this.kbInput.right = pressed;
+    else if (key === "arrowup" || key === "w") this.kbInput.up = pressed;
+    else if (key === "arrowdown" || key === "s") this.kbInput.down = pressed;
     else if (key === " " || key === "z") {
       if (pressed && !this.input.action) this.input.actionPressed = true;
       this.input.action = pressed;
@@ -303,6 +336,7 @@ export class ThreeGameHost {
       if (pressed && !this.input.special) this.input.specialPressed = true;
       this.input.special = pressed;
     }
+    this.syncCompositeInput();
   }
 
   private handlePointerMove(e: PointerEvent): void {
@@ -311,15 +345,24 @@ export class ThreeGameHost {
     this.input.pointerX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.input.pointerY = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
 
-    // Responsive touch drag steering for GameSnacks / Playgama mobile portals
-    if (e.pointerType === "touch" && this.touchSteerOrigin && this.mode === "playing") {
+    // Responsive touch drag steering only when console joystick/gyro is not driving input
+    if (
+      e.pointerType === "touch" &&
+      this.touchSteerOrigin &&
+      this.mode === "playing" &&
+      !this.analogInput.active &&
+      !this.analogInput.gyroActive
+    ) {
       const dx = e.clientX - this.touchSteerOrigin.x;
       const dy = e.clientY - this.touchSteerOrigin.y;
-      const deadzone = 16;
-      this.input.left = dx < -deadzone;
-      this.input.right = dx > deadzone;
-      this.input.up = dy < -deadzone;
-      this.input.down = dy > deadzone;
+      const nx = THREE.MathUtils.clamp(dx / 64, -1, 1);
+      const ny = THREE.MathUtils.clamp(-dy / 64, -1, 1);
+      this.input.moveX = Math.abs(nx) > 0.14 ? nx : 0;
+      this.input.moveY = Math.abs(ny) > 0.14 ? ny : 0;
+      this.input.left = this.input.moveX < -0.22;
+      this.input.right = this.input.moveX > 0.22;
+      this.input.up = this.input.moveY > 0.22;
+      this.input.down = this.input.moveY < -0.22;
     } else if (this.attractSwipeOrigin && !this.attractSwipeOrigin.triggered && this.mode === "attract") {
       const dx = e.clientX - this.attractSwipeOrigin.x;
       const dy = e.clientY - this.attractSwipeOrigin.y;
@@ -343,13 +386,40 @@ export class ThreeGameHost {
     if (e.pointerType === "touch" && this.mode === "playing") {
       this.touchSteerOrigin = { x: e.clientX, y: e.clientY };
     }
-    if (this.mode === "playing") {
+    if (this.mode === "playing" && e.pointerType !== "touch") {
       this.input.action = true;
       this.input.actionPressed = true;
     }
   }
 
-  /** Allows on-screen mobile touch buttons (GameSnacks / Playgama mobile) to drive input */
+  /** Console-grade proportional analog stick or device gyroscope tilt input (-1..1) */
+  public setAnalogMove(
+    x: number,
+    y: number,
+    opts?: { active?: boolean; gyroActive?: boolean }
+  ): void {
+    const cx = THREE.MathUtils.clamp(Number.isFinite(x) ? x : 0, -1, 1);
+    const cy = THREE.MathUtils.clamp(Number.isFinite(y) ? y : 0, -1, 1);
+    this.analogInput.x = Math.abs(cx) < 0.04 ? 0 : cx;
+    this.analogInput.y = Math.abs(cy) < 0.04 ? 0 : cy;
+    this.analogInput.active =
+      opts?.active !== undefined
+        ? opts.active
+        : Math.hypot(this.analogInput.x, this.analogInput.y) > 0.04;
+    if (opts?.gyroActive !== undefined) {
+      this.analogInput.gyroActive = opts.gyroActive;
+    }
+    this.syncCompositeInput();
+  }
+
+  /** Console-grade right-thumb drag or twin-stick camera look impulse */
+  public setAnalogLook(dx: number, dy: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    this.input.lookX = THREE.MathUtils.clamp(this.input.lookX + dx, -2.5, 2.5);
+    this.input.lookY = THREE.MathUtils.clamp(this.input.lookY + dy, -2.5, 2.5);
+  }
+
+  /** Allows on-screen console touch triggers to drive input */
   public setVirtualInput(
     key: "left" | "right" | "up" | "down" | "action" | "special",
     pressed: boolean
@@ -361,8 +431,74 @@ export class ThreeGameHost {
       if (pressed && !this.input.special) this.input.specialPressed = true;
       this.input.special = pressed;
     } else {
-      this.input[key] = pressed;
+      this.kbInput[key] = pressed;
+      this.syncCompositeInput();
     }
+  }
+
+  private syncCompositeInput(): void {
+    const kbX = (this.kbInput.right ? 1 : 0) - (this.kbInput.left ? 1 : 0);
+    const kbY = (this.kbInput.up ? 1 : 0) - (this.kbInput.down ? 1 : 0);
+
+    let gpX = 0;
+    let gpY = 0;
+    let gpLookX = 0;
+    let gpLookY = 0;
+    let gpActive = false;
+
+    if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
+      const pads = navigator.getGamepads();
+      for (let i = 0; i < pads.length; i++) {
+        const pad = pads[i];
+        if (!pad || !pad.connected) continue;
+        const ax0 = pad.axes[0] ?? 0;
+        const ax1 = -(pad.axes[1] ?? 0);
+        if (Math.hypot(ax0, ax1) > 0.16) {
+          gpX = THREE.MathUtils.clamp(ax0, -1, 1);
+          gpY = THREE.MathUtils.clamp(ax1, -1, 1);
+          gpActive = true;
+        }
+        const rx = pad.axes[2] ?? 0;
+        const ry = -(pad.axes[3] ?? 0);
+        if (Math.hypot(rx, ry) > 0.18) {
+          gpLookX = rx * 0.08;
+          gpLookY = ry * 0.08;
+        }
+        const aPressed = Boolean(pad.buttons[0]?.pressed || pad.buttons[7]?.pressed);
+        const bPressed = Boolean(pad.buttons[1]?.pressed || pad.buttons[2]?.pressed || pad.buttons[6]?.pressed);
+        if (aPressed && !this.gpPrevAction) this.input.actionPressed = true;
+        if (aPressed || this.gpPrevAction) this.input.action = aPressed;
+        if (bPressed && !this.gpPrevSpecial) this.input.specialPressed = true;
+        if (bPressed || this.gpPrevSpecial) this.input.special = bPressed;
+        this.gpPrevAction = aPressed;
+        this.gpPrevSpecial = bPressed;
+        break;
+      }
+    }
+
+    let finalX = kbX;
+    let finalY = kbY;
+    if (gpActive) {
+      finalX = gpX;
+      finalY = gpY;
+    } else if (this.analogInput.active || this.analogInput.gyroActive) {
+      finalX = Math.abs(this.analogInput.x) > 0.02 ? this.analogInput.x : kbX;
+      finalY = Math.abs(this.analogInput.y) > 0.02 ? this.analogInput.y : kbY;
+    }
+
+    this.input.moveX = THREE.MathUtils.clamp(finalX, -1, 1);
+    this.input.moveY = THREE.MathUtils.clamp(finalY, -1, 1);
+    this.input.gyroActive = this.analogInput.gyroActive;
+    if (gpLookX !== 0 || gpLookY !== 0) {
+      this.input.lookX = THREE.MathUtils.clamp(this.input.lookX + gpLookX, -2.5, 2.5);
+      this.input.lookY = THREE.MathUtils.clamp(this.input.lookY + gpLookY, -2.5, 2.5);
+    }
+
+    const digitalThreshold = 0.22;
+    this.input.left = this.kbInput.left || this.input.moveX < -digitalThreshold;
+    this.input.right = this.kbInput.right || this.input.moveX > digitalThreshold;
+    this.input.up = this.kbInput.up || this.input.moveY > digitalThreshold;
+    this.input.down = this.kbInput.down || this.input.moveY < -digitalThreshold;
   }
 
   private emitHud(): void {
@@ -524,6 +660,21 @@ export class ThreeGameHost {
     this.camera.rotation.set(0, 0, 0);
     this.camera.quaternion.identity();
 
+    if (this.activeStudio) {
+      this.activeStudio.motion.disposeAll();
+      this.activeStudio.shaders.disposeAll();
+      this.activeStudio.vfx.disposeAll();
+      this.activeStudio.systems.disposeAll();
+      this.activeStudio.animator.clear();
+      this.activeStudio.particles.clear();
+      this.activeStudio = null;
+    }
+    proceduralAudio.stopAmbience();
+    this.activePostFxGrade = "crisp";
+    this.baseChromatic = 0.0006;
+    this.chromaticPulse = 0;
+    applyPostFxGradeToPass(this.gradePass, { grade: "crisp" });
+
     while (this.scene.children.length > 0) {
       this.scene.remove(this.scene.children[0]);
     }
@@ -592,6 +743,7 @@ export class ThreeGameHost {
     const testCam = new THREE.PerspectiveCamera(60, 16 / 9, 0.06, 700);
     testScene.add(testCam);
     const tempTextures: THREE.Texture[] = [];
+    let verifyStudio: ReturnType<typeof createStudioKit> | null = null;
 
     try {
       const factory = compileGameFactory(source);
@@ -623,6 +775,7 @@ export class ThreeGameHost {
         getCameraMode: () => "follow",
         trackTexture: (t) => tempTextures.push(t),
       });
+      verifyStudio = studio;
 
       const instance = factory({
         THREE,
@@ -648,6 +801,11 @@ export class ThreeGameHost {
         right: false,
         up: false,
         down: false,
+        moveX: 0,
+        moveY: 0,
+        lookX: 0,
+        lookY: 0,
+        gyroActive: false,
         action: false,
         actionPressed: false,
         special: false,
@@ -715,6 +873,12 @@ export class ThreeGameHost {
     } catch (err: unknown) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     } finally {
+      verifyStudio?.motion.disposeAll();
+      verifyStudio?.shaders.disposeAll();
+      verifyStudio?.vfx.disposeAll();
+      verifyStudio?.systems.disposeAll();
+      verifyStudio?.animator.clear();
+      proceduralAudio.stopAmbience();
       testScene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (mesh.geometry) mesh.geometry.dispose();
@@ -755,6 +919,29 @@ export class ThreeGameHost {
 
     try {
       const factory = compileGameFactory(source);
+      const postFxBridge: PostFxKit = {
+        configure: (config: PostFxConfig) => {
+          const applied = applyPostFxGradeToPass(this.gradePass, config);
+          this.activePostFxGrade = applied.grade;
+          if (this.gradePass) {
+            this.baseChromatic = Number(this.gradePass.uniforms.uChromatic.value) || 0.0006;
+          }
+          if (this.bloomPass && applied.bloomStrength !== undefined) {
+            this.bloomPass.strength = THREE.MathUtils.clamp(applied.bloomStrength, 0, 1.15);
+          }
+        },
+        pulseChromatic: (amount = 0.0085) => {
+          this.chromaticPulse = Math.max(this.chromaticPulse, Math.min(0.02, amount));
+        },
+        getGrade: () => this.activePostFxGrade,
+        reset: () => {
+          this.activePostFxGrade = "crisp";
+          this.baseChromatic = 0.0006;
+          this.chromaticPulse = 0;
+          applyPostFxGradeToPass(this.gradePass, { grade: "crisp" });
+        },
+      };
+
       const studio = createStudioKit({
         scene: this.scene,
         camera: this.camera,
@@ -770,6 +957,7 @@ export class ThreeGameHost {
         onLightingSetup: (refs) => {
           this.lightingRefs = refs;
         },
+        postFx: postFxBridge,
       });
 
       this.camera.fov = this.tuning.fov;
@@ -791,6 +979,7 @@ export class ThreeGameHost {
         throw new Error("Game module must return { update(dt, input, mode) }");
       }
 
+      this.activeStudio = studio;
       this.activeGame = instance;
       const initialDecal = extractDecalFromSource(source, blueprint);
       this.applyDecal(initialDecal);
@@ -1067,15 +1256,24 @@ export class ThreeGameHost {
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
 
     if (!this.paused && this.activeGame) {
+      this.syncCompositeInput();
       if (this.hitStopRemaining > 0) {
         this.hitStopRemaining = Math.max(0, this.hitStopRemaining - dt);
       } else {
         try {
+          // Single-loop synchronized Anime.js motion tick
+          tickMotionEngine();
           const speedMult =
             THREE.MathUtils.clamp(this.tuning.timeScale, 0.45, 2.1) *
             (this.tuning.rules.turboSpeed ? 1.25 : 1.0);
           const simDt = Math.min(dt * speedMult, 0.05);
+          this.activeStudio?.particles.beginFrame?.();
           this.activeGame.update(simDt, this.input, this.mode);
+          this.activeStudio?.particles.stepIfIdle?.(simDt);
+          this.activeStudio?.shaders.updateAll(simDt, this.camera.position);
+          this.activeStudio?.vfx.updateAll(simDt, this.camera.position);
+          this.activeStudio?.systems.updateAll(simDt, this.camera.position);
+          this.activeStudio?.animator.update(simDt);
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           this.callbacks.onError?.(`Runtime error: ${msg}`);
@@ -1084,10 +1282,16 @@ export class ThreeGameHost {
       }
     }
 
+    // Decay impact chromatic aberration pulse smoothly
+    if (this.gradePass && this.chromaticPulse > 0.0001) {
+      this.chromaticPulse = THREE.MathUtils.damp(this.chromaticPulse, 0, 10, dt);
+      this.gradePass.uniforms.uChromatic.value = this.baseChromatic + this.chromaticPulse;
+    }
+
     // Animate 3D arena decals & holographic stadium banners at 60fps
     update3DWorldDecalRig(this.decalRig, now * 0.001);
 
-    // Update live StarKnightt Weather & Day/Night Cycle overlay if active
+    // Update live Weather & Day/Night Cycle overlay if active
     if (this.hostAtmosphere && !this.paused) {
       this.hostAtmosphere.update(dt);
     }
@@ -1097,9 +1301,11 @@ export class ThreeGameHost {
       this.lightingRefs.skyDome.position.copy(this.camera.position);
     }
 
-    // Clear edge-triggered input flags after each simulation step
+    // Clear edge-triggered input flags & per-frame look deltas after each simulation step
     this.input.actionPressed = false;
     this.input.specialPressed = false;
+    this.input.lookX = 0;
+    this.input.lookY = 0;
 
     if (this.composer && this.bloomEnabled && !this.isSoftwareGl) {
       this.composer.render();
@@ -1107,7 +1313,7 @@ export class ThreeGameHost {
       this.renderer.render(this.scene, this.camera);
     }
 
-    // StarKnightt perf.js Adaptive Frame-Time Governor: lock silky 60fps across mobile & desktop
+    // Adaptive Frame-Time Governor: lock silky 60fps across mobile & desktop
     if (!this.isSoftwareGl && !this.paused && rawDt > 0 && rawDt < 0.25) {
       this.frameTimeEmaMs = this.frameTimeEmaMs * 0.92 + rawDt * 1000 * 0.08;
       this.perfSampleCount++;

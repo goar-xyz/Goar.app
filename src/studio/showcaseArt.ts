@@ -1,123 +1,166 @@
-import type { Game3DBlueprint, GameGenre3D } from "../engine3d/types";
-import solarisDriftArt from "../assets/images/art_solaris_drift_1796210703911.jpg";
-import aetherVanguardArt from "../assets/images/art_aether_vanguard_1796210705044.jpg";
-import monolithAscendArt from "../assets/images/art_monolith_ascend_1796210704037.jpg";
-import chronoLabyrinthArt from "../assets/images/art_chrono_labyrinth_1796210706007.jpg";
-import prismBreakerArt from "../assets/images/art_prism_breaker_1796210707343.jpg";
-import meteorCanyonArt from "../assets/images/art_meteor_canyon_1796210707053.jpg";
+import type { Game3DBlueprint } from "../engine3d/types";
+import coverSolarisDrift from "../assets/images/cover_solaris_drift_1796222652372.jpg";
+import coverAetherVanguard from "../assets/images/cover_aether_vanguard_1796222651779.jpg";
+import coverMonolithAscend from "../assets/images/cover_monolith_ascend_1796222652295.jpg";
+import coverChronoLabyrinth from "../assets/images/cover_chrono_labyrinth_1796222653200.jpg";
+import coverPrismBreaker from "../assets/images/cover_prism_breaker_1796222656155.jpg";
+import coverMeteorCanyon from "../assets/images/cover_meteor_canyon_1796222655546.jpg";
+import coverCoralBoulevard from "../assets/images/cover_coral_boulevard_1796238209557.jpg";
+import coverIronSectorFps from "../assets/images/cover_iron_sector_fps_1796238210883.jpg";
+import coverVelvetHighway from "../assets/images/cover_velvet_highway_1796238212213.jpg";
+import coverAzureCove from "../assets/images/cover_azure_cove_1796238214226.jpg";
+import coverSolsticeExpress from "../assets/images/cover_solstice_express_1796238213215.jpg";
+import coverSunsetConcrete from "../assets/images/cover_sunset_concrete_1796238217063.jpg";
+import coverVerdantDriftwood from "../assets/images/cover_verdant_driftwood_1796238217313.jpg";
+import coverBreezePromenade from "../assets/images/cover_breeze_promenade_1796238217572.jpg";
 
 export interface ResolvedGameArtwork {
   iconUrl: string;
   bannerUrl: string;
-  isCustomArt: boolean;
+  accentColor: string;
+  secondaryColor: string;
 }
 
-export const SHOWCASE_ARTWORK_BY_ID: Record<string, string> = {
-  "showcase-solaris-drift": solarisDriftArt,
-  "showcase-aether-vanguard": aetherVanguardArt,
-  "showcase-monolith-ascend": monolithAscendArt,
-  "showcase-chrono-labyrinth": chronoLabyrinthArt,
-  "showcase-prism-breaker": prismBreakerArt,
-  "showcase-meteor-canyon": meteorCanyonArt,
+const SHOWCASE_ART_BY_ID: Record<string, ResolvedGameArtwork> = {
+  "showcase-solaris-drift": {
+    iconUrl: coverSolarisDrift,
+    bannerUrl: coverSolarisDrift,
+    accentColor: "#ef4444",
+    secondaryColor: "#f59e0b",
+  },
+  "showcase-coral-boulevard": {
+    iconUrl: coverCoralBoulevard,
+    bannerUrl: coverCoralBoulevard,
+    accentColor: "#fb7185",
+    secondaryColor: "#2dd4bf",
+  },
+  "showcase-iron-sector-fps": {
+    iconUrl: coverIronSectorFps,
+    bannerUrl: coverIronSectorFps,
+    accentColor: "#38bdf8",
+    secondaryColor: "#f59e0b",
+  },
+  "showcase-velvet-highway": {
+    iconUrl: coverVelvetHighway,
+    bannerUrl: coverVelvetHighway,
+    accentColor: "#a855f7",
+    secondaryColor: "#38bdf8",
+  },
+  "showcase-azure-cove": {
+    iconUrl: coverAzureCove,
+    bannerUrl: coverAzureCove,
+    accentColor: "#0ea5e9",
+    secondaryColor: "#f59e0b",
+  },
+  "showcase-solstice-express": {
+    iconUrl: coverSolsticeExpress,
+    bannerUrl: coverSolsticeExpress,
+    accentColor: "#f59e0b",
+    secondaryColor: "#ef4444",
+  },
+  "showcase-sunset-concrete": {
+    iconUrl: coverSunsetConcrete,
+    bannerUrl: coverSunsetConcrete,
+    accentColor: "#f97316",
+    secondaryColor: "#38bdf8",
+  },
+  "showcase-verdant-driftwood": {
+    iconUrl: coverVerdantDriftwood,
+    bannerUrl: coverVerdantDriftwood,
+    accentColor: "#10b981",
+    secondaryColor: "#fbbf24",
+  },
+  "showcase-breeze-promenade": {
+    iconUrl: coverBreezePromenade,
+    bannerUrl: coverBreezePromenade,
+    accentColor: "#f472b6",
+    secondaryColor: "#fde047",
+  },
+  "showcase-aether-vanguard": {
+    iconUrl: coverAetherVanguard,
+    bannerUrl: coverAetherVanguard,
+    accentColor: "#38bdf8",
+    secondaryColor: "#f59e0b",
+  },
+  "showcase-monolith-ascend": {
+    iconUrl: coverMonolithAscend,
+    bannerUrl: coverMonolithAscend,
+    accentColor: "#10b981",
+    secondaryColor: "#fbbf24",
+  },
+  "showcase-chrono-labyrinth": {
+    iconUrl: coverChronoLabyrinth,
+    bannerUrl: coverChronoLabyrinth,
+    accentColor: "#f59e0b",
+    secondaryColor: "#38bdf8",
+  },
+  "showcase-prism-breaker": {
+    iconUrl: coverPrismBreaker,
+    bannerUrl: coverPrismBreaker,
+    accentColor: "#38bdf8",
+    secondaryColor: "#f59e0b",
+  },
+  "showcase-meteor-canyon": {
+    iconUrl: coverMeteorCanyon,
+    bannerUrl: coverMeteorCanyon,
+    accentColor: "#f97316",
+    secondaryColor: "#14b8a6",
+  },
 };
 
-const SHOWCASE_ARTWORK_BY_TITLE: Record<string, string> = {
-  "solaris drift": solarisDriftArt,
-  "aether vanguard": aetherVanguardArt,
-  "monolith ascend": monolithAscendArt,
-  "chrono labyrinth": chronoLabyrinthArt,
-  "prism breaker": prismBreakerArt,
-  "meteor canyon": meteorCanyonArt,
+const GENRE_FALLBACK_ART: Record<string, ResolvedGameArtwork> = {
+  racer: SHOWCASE_ART_BY_ID["showcase-solaris-drift"],
+  shooter: SHOWCASE_ART_BY_ID["showcase-aether-vanguard"],
+  platformer: SHOWCASE_ART_BY_ID["showcase-monolith-ascend"],
+  maze: SHOWCASE_ART_BY_ID["showcase-chrono-labyrinth"],
+  arena: SHOWCASE_ART_BY_ID["showcase-prism-breaker"],
+  dodger: SHOWCASE_ART_BY_ID["showcase-meteor-canyon"],
 };
 
-export const GENRE_FALLBACK_ARTWORK: Record<GameGenre3D, string> = {
-  racer: solarisDriftArt,
-  shooter: aetherVanguardArt,
-  platformer: monolithAscendArt,
-  maze: chronoLabyrinthArt,
-  arena: prismBreakerArt,
-  dodger: meteorCanyonArt,
-};
-
-/**
- * Resolves the highest-craft commercial icon and 16:9 start-screen artwork for any game.
- * Priority:
- * 1. Custom Nano Banana / ADK generated artwork on blueprint.decal
- * 2. Bespoke flagship artwork by showcase game ID or title
- * 3. Genre-matched commercial artwork fallback
- */
 export function resolveGameArtwork(
-  blueprint: Game3DBlueprint,
+  blueprint: Partial<Game3DBlueprint>,
   gameId?: string
 ): ResolvedGameArtwork {
-  const customIcon = blueprint.decal?.artworkIconUrl;
-  const customBanner = blueprint.decal?.artworkBannerUrl;
+  const decal = blueprint.decal;
+  const fallback =
+    (gameId && SHOWCASE_ART_BY_ID[gameId]) ||
+    GENRE_FALLBACK_ART[blueprint.genre || "racer"] ||
+    SHOWCASE_ART_BY_ID["showcase-solaris-drift"];
 
-  if (customIcon || customBanner) {
-    const fallback = resolveBuiltInArtwork(blueprint, gameId);
-    return {
-      iconUrl: customIcon || customBanner || fallback,
-      bannerUrl: customBanner || customIcon || fallback,
-      isCustomArt: true,
-    };
-  }
-
-  const builtIn = resolveBuiltInArtwork(blueprint, gameId);
   return {
-    iconUrl: builtIn,
-    bannerUrl: builtIn,
-    isCustomArt: false,
+    iconUrl: decal?.artworkIconUrl || fallback.iconUrl,
+    bannerUrl: decal?.artworkBannerUrl || decal?.artworkIconUrl || fallback.bannerUrl,
+    accentColor: decal?.primaryColor || blueprint.accentColor || fallback.accentColor,
+    secondaryColor: decal?.accentColor || blueprint.secondaryColor || fallback.secondaryColor,
   };
 }
 
-function resolveBuiltInArtwork(
-  blueprint: Game3DBlueprint,
-  gameId?: string
-): string {
-  if (gameId && SHOWCASE_ARTWORK_BY_ID[gameId]) {
-    return SHOWCASE_ARTWORK_BY_ID[gameId];
-  }
-  const normalizedTitle = (blueprint.title || "")
-    .replace(/\s+remix$/i, "")
-    .trim()
-    .toLowerCase();
-  if (SHOWCASE_ARTWORK_BY_TITLE[normalizedTitle]) {
-    return SHOWCASE_ARTWORK_BY_TITLE[normalizedTitle];
-  }
-  return GENRE_FALLBACK_ARTWORK[blueprint.genre] || solarisDriftArt;
-}
-
-/**
- * Returns a blueprint copy guaranteed to carry commercial icon & banner URLs
- * on blueprint.decal so both 2D UI and 3D arena projections render bespoke art.
- */
 export function enrichBlueprintWithArtwork(
   blueprint: Game3DBlueprint,
   gameId?: string
 ): Game3DBlueprint {
   const art = resolveGameArtwork(blueprint, gameId);
-  if (
-    blueprint.decal?.artworkIconUrl === art.iconUrl &&
-    blueprint.decal?.artworkBannerUrl === art.bannerUrl
-  ) {
+  if (blueprint.decal?.artworkIconUrl && blueprint.decal?.artworkBannerUrl) {
     return blueprint;
   }
+  const existingDecal = blueprint.decal;
   return {
     ...blueprint,
     decal: {
-      symbol: blueprint.decal?.symbol || "turbo-wing",
-      pattern: blueprint.decal?.pattern || "carbon-hex",
-      frame: blueprint.decal?.frame || "squircle-metallic",
-      badgeText: blueprint.decal?.badgeText || "",
-      primaryColor: blueprint.decal?.primaryColor || blueprint.accentColor || "#ef4444",
-      accentColor: blueprint.decal?.accentColor || blueprint.secondaryColor || "#f59e0b",
-      glowIntensity: blueprint.decal?.glowIntensity ?? 0.85,
-      showFloorDecal: blueprint.decal?.showFloorDecal ?? true,
-      showHoloBanners: blueprint.decal?.showHoloBanners ?? true,
-      showHeroLivery: blueprint.decal?.showHeroLivery ?? true,
-      ...blueprint.decal,
-      artworkIconUrl: blueprint.decal?.artworkIconUrl || art.iconUrl,
-      artworkBannerUrl: blueprint.decal?.artworkBannerUrl || art.bannerUrl,
+      symbol: existingDecal?.symbol || "turbo-wing",
+      pattern: existingDecal?.pattern || "carbon-hex",
+      frame: existingDecal?.frame || "squircle-metallic",
+      badgeText: existingDecal?.badgeText || blueprint.title.slice(0, 12).toUpperCase(),
+      primaryColor: existingDecal?.primaryColor || art.accentColor,
+      accentColor: existingDecal?.accentColor || art.secondaryColor,
+      glowIntensity: existingDecal?.glowIntensity ?? 0.85,
+      showFloorDecal: existingDecal?.showFloorDecal ?? false,
+      showHoloBanners: existingDecal?.showHoloBanners ?? true,
+      showHeroLivery: existingDecal?.showHeroLivery ?? true,
+      artworkIconUrl: existingDecal?.artworkIconUrl || art.iconUrl,
+      artworkBannerUrl: existingDecal?.artworkBannerUrl || art.bannerUrl,
+      artStyleNotes: existingDecal?.artStyleNotes,
+      artModel: existingDecal?.artModel,
     },
   };
 }
