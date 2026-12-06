@@ -1,61 +1,9 @@
 import type { Game3DBlueprint, GameGenre3D, GameRecord } from "../engine3d/types";
-import { SOLARIS_DRIFT_BLUEPRINT, SOLARIS_DRIFT_SOURCE } from "./solarisDrift";
-import { AETHER_VANGUARD_BLUEPRINT, AETHER_VANGUARD_SOURCE } from "./aetherVanguard";
-import { MONOLITH_ASCEND_BLUEPRINT, MONOLITH_ASCEND_SOURCE } from "./monolithAscend";
-import { CHRONO_LABYRINTH_BLUEPRINT, CHRONO_LABYRINTH_SOURCE } from "./chronoLabyrinth";
-import { PRISM_BREAKER_BLUEPRINT, PRISM_BREAKER_SOURCE } from "./prismBreaker";
-import { METEOR_CANYON_BLUEPRINT, METEOR_CANYON_SOURCE } from "./meteorCanyon";
+import { FLAGSHIP_100_GAMES } from "./flagshipCatalog";
 
-export const SHOWCASE_GAMES: GameRecord[] = [
-  {
-    id: "showcase-solaris-drift",
-    blueprint: SOLARIS_DRIFT_BLUEPRINT,
-    source: SOLARIS_DRIFT_SOURCE,
-    bestScore: 0,
-    isShowcase: true,
-    createdAt: 1730000006000,
-  },
-  {
-    id: "showcase-aether-vanguard",
-    blueprint: AETHER_VANGUARD_BLUEPRINT,
-    source: AETHER_VANGUARD_SOURCE,
-    bestScore: 0,
-    isShowcase: true,
-    createdAt: 1730000005000,
-  },
-  {
-    id: "showcase-monolith-ascend",
-    blueprint: MONOLITH_ASCEND_BLUEPRINT,
-    source: MONOLITH_ASCEND_SOURCE,
-    bestScore: 0,
-    isShowcase: true,
-    createdAt: 1730000004000,
-  },
-  {
-    id: "showcase-chrono-labyrinth",
-    blueprint: CHRONO_LABYRINTH_BLUEPRINT,
-    source: CHRONO_LABYRINTH_SOURCE,
-    bestScore: 0,
-    isShowcase: true,
-    createdAt: 1730000003000,
-  },
-  {
-    id: "showcase-prism-breaker",
-    blueprint: PRISM_BREAKER_BLUEPRINT,
-    source: PRISM_BREAKER_SOURCE,
-    bestScore: 0,
-    isShowcase: true,
-    createdAt: 1730000002000,
-  },
-  {
-    id: "showcase-meteor-canyon",
-    blueprint: METEOR_CANYON_BLUEPRINT,
-    source: METEOR_CANYON_SOURCE,
-    bestScore: 0,
-    isShowcase: true,
-    createdAt: 1730000001000,
-  },
-];
+export { FLAGSHIP_100_GAMES, FLAGSHIP_CATEGORIES } from "./flagshipCatalog";
+
+export const SHOWCASE_GAMES: GameRecord[] = FLAGSHIP_100_GAMES;
 
 export const GENRE_META: Record<
   GameGenre3D,
@@ -63,33 +11,33 @@ export const GENRE_META: Record<
 > = {
   racer: {
     label: "Hover Racer",
-    shortDesc: "High-speed anti-gravity track weaving & boost gates",
-    samplePrompt: "a crimson solar hydrofoil racing through volcanic basalt sea arches",
+    shortDesc: "Wet PBR highways, sunset coastal supercars & 360° neon tube coasters",
+    samplePrompt: "a rain-soaked Tokyo neon expressway drift racer with wet asphalt reflections and twin-turbo flames",
   },
   shooter: {
-    label: "Starfighter",
-    shortDesc: "3D aerial combat, plasma cannons & enemy formations",
-    samplePrompt: "a clockwork brass sky-glider battling obsidian storm drones above cloud spires",
+    label: "Tactical FPS & Flight",
+    shortDesc: "First-person tactical arenas, ADS iron sights & volumetric sky dogfights",
+    samplePrompt: "a tactical industrial warehouse 3D FPS with flanking cover squads, ADS zoom, and recoil",
   },
   platformer: {
-    label: "3D Platformer",
-    shortDesc: "Floating islands, double-jump physics & air-dash courses",
-    samplePrompt: "an origami crane spirit leaping across floating glowing lantern pagodas",
+    label: "Sky Parkour",
+    shortDesc: "Floating sky islands, coyote-time double-jumps & mid-air dash chains",
+    samplePrompt: "a sunlit 3D sky-island parkour adventure with boost pads, glowing rings, and air-dash chains",
   },
   maze: {
-    label: "3D Labyrinth",
-    shortDesc: "Architectural corridors, overcharge orbs & patrolling wardens",
-    samplePrompt: "a luminous glass beetle navigating an ancient sunken marble aqueduct",
+    label: "2D Bullet Heaven",
+    shortDesc: "HiDPI neon survivors with auto-evolving plasma cannons & chain lightning",
+    samplePrompt: "a vibrant 2D neon bullet-heaven survivor with orbiting energy blades, chain lightning, and giant bosses",
   },
   arena: {
-    label: "Prism Arena",
-    shortDesc: "Kinetic 3D paddle table, crystal fortresses & overdrive shots",
-    samplePrompt: "a magnetic brushed-copper deflector shattering floating obsidian ice monoliths",
+    label: "2D Cyber Slasher",
+    shortDesc: "Verlet scarf katana dash-slasher with bullet-deflect parries & SSS ranks",
+    samplePrompt: "a rainy cyberpunk rooftop 2D katana slasher with directional dash-slashes and bullet parries",
   },
   dodger: {
-    label: "Meteor Survival",
-    shortDesc: "Open plateau dodging, impact telegraphs & near-miss combos",
-    samplePrompt: "a snow-fox automaton weaving between falling crystalline comets on a glacier ridge",
+    label: "Ocean Speedboat",
+    shortDesc: "4-octave Gerstner ocean waves, lighthouse archipelagos & hydrofoil jumps",
+    samplePrompt: "a sunlit Mediterranean mahogany speedboat carving 3D Gerstner waves through buoy slalom gates",
   },
 };
 

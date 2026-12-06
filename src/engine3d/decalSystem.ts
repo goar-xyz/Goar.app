@@ -120,6 +120,7 @@ export function getDefaultDecalForBlueprint(blueprint: Game3DBlueprint): GameDec
     glowIntensity: 0.85,
     showFloorDecal: true,
     showHoloBanners: true,
+    showHeroLivery: true,
   };
 }
 
@@ -155,6 +156,19 @@ export function sanitizeDecalConfig(
       ? raw.accentColor
       : base.accentColor;
 
+  const artworkIconUrl =
+    typeof raw.artworkIconUrl === "string" && raw.artworkIconUrl.startsWith("data:image/")
+      ? raw.artworkIconUrl
+      : base.artworkIconUrl;
+  const artworkBannerUrl =
+    typeof raw.artworkBannerUrl === "string" && raw.artworkBannerUrl.startsWith("data:image/")
+      ? raw.artworkBannerUrl
+      : base.artworkBannerUrl;
+  const artModel =
+    typeof raw.artModel === "string" && raw.artModel.trim().length > 0
+      ? raw.artModel.trim()
+      : base.artModel;
+
   return {
     symbol: validSymbol,
     pattern: validPattern,
@@ -172,6 +186,13 @@ export function sanitizeDecalConfig(
       typeof raw.showHoloBanners === "boolean"
         ? raw.showHoloBanners
         : base.showHoloBanners,
+    showHeroLivery:
+      typeof raw.showHeroLivery === "boolean"
+        ? raw.showHeroLivery
+        : (base.showHeroLivery ?? true),
+    ...(artworkIconUrl ? { artworkIconUrl } : {}),
+    ...(artworkBannerUrl ? { artworkBannerUrl } : {}),
+    ...(artModel ? { artModel } : {}),
   };
 }
 
@@ -184,7 +205,15 @@ export function extractDecalFromSource(
     if (match && match[1]) {
       try {
         const parsed = JSON.parse(match[1]) as Partial<GameDecalConfig>;
-        return sanitizeDecalConfig(parsed, blueprint);
+        return sanitizeDecalConfig(
+          {
+            ...parsed,
+            artworkIconUrl: parsed.artworkIconUrl ?? blueprint.decal?.artworkIconUrl,
+            artworkBannerUrl: parsed.artworkBannerUrl ?? blueprint.decal?.artworkBannerUrl,
+            artModel: parsed.artModel ?? blueprint.decal?.artModel,
+          },
+          blueprint
+        );
       } catch {
         // fallback below
       }
@@ -205,8 +234,78 @@ export function embedDecalInSource(source: string, decal: GameDecalConfig): stri
     glowIntensity: Number(decal.glowIntensity.toFixed(2)),
     showFloorDecal: decal.showFloorDecal,
     showHoloBanners: decal.showHoloBanners,
+    showHeroLivery: decal.showHeroLivery ?? true,
   });
   return `${HEADER_PREFIX}${payload} */\n${cleanedSource}`;
+}
+
+export function synthesizeBrandFromPrompt(
+  prompt: string,
+  blueprint: Game3DBlueprint
+): GameDecalConfig {
+  const text = `${prompt} ${blueprint.title} ${blueprint.heroName}`.toLowerCase();
+  const seed = hashString(prompt || blueprint.title);
+
+  let symbol: DecalSymbolId = DECAL_SYMBOLS[(seed >>> 0) % DECAL_SYMBOLS.length].id;
+  if (/wolf|beast|hound|hunter|pack|fang/.test(text)) symbol = "cyber-wolf";
+  else if (/snake|cobra|viper|serpent|venom|slither/.test(text)) symbol = "cobra-fang";
+  else if (/race|drift|turbo|car|speed|wing|jet/.test(text)) symbol = "turbo-wing";
+  else if (/mech|skull|boss|titan|armor|brawl|bot/.test(text)) symbol = "mecha-skull";
+  else if (/dragon|fire|flame|inferno|wyrm/.test(text)) symbol = "dragon-crest";
+  else if (/sniper|shoot|laser|aim|space|starfighter/.test(text)) symbol = "laser-reticle";
+  else if (/king|crown|royal|knight|castle|temple/.test(text)) symbol = "crown-shield";
+  else if (/volt|lightning|thunder|shock|storm/.test(text)) symbol = "lightning-bolt";
+  else if (/orbit|planet|ring|galaxy|void|cosmos/.test(text)) symbol = "orbital-ring";
+  else if (/star|nova|jump|arcade/.test(text)) symbol = "nova-star";
+
+  let pattern: DecalPatternId = DECAL_PATTERNS[(seed >>> 3) % DECAL_PATTERNS.length].id;
+  if (/hazard|warning|industrial|toxic/.test(text)) pattern = "hazard-stripe";
+  else if (/carbon|hex|armor|mech|stealth/.test(text)) pattern = "carbon-hex";
+  else if (/circuit|cyber|ai|chip|matrix/.test(text)) pattern = "cyber-circuit";
+  else if (/sun|retro|arcade|burst/.test(text)) pattern = "sunburst";
+  else if (/topo|map|mountain|terrain/.test(text)) pattern = "topographical";
+  else if (/grid|neon|laser|synth/.test(text)) pattern = "neon-grid";
+
+  let frame: DecalFrameId = DECAL_FRAMES[(seed >>> 5) % DECAL_FRAMES.length].id;
+  if (/armor|hex|mech/.test(text)) frame = "hex-armor";
+  else if (/royal|crest|knight|crown/.test(text)) frame = "arcade-crest";
+  else if (/orbit|ring|space/.test(text)) frame = "neon-ring";
+  else frame = "squircle-metallic";
+
+  let palette = DECAL_COLOR_PRESETS[(seed >>> 7) % DECAL_COLOR_PRESETS.length];
+  if (/gold|solar|crown|desert|sun/.test(text)) palette = DECAL_COLOR_PRESETS[2];
+  else if (/cyan|ice|frost|cyber|laser/.test(text)) palette = DECAL_COLOR_PRESETS[1];
+  else if (/emerald|green|toxic|venom|snake/.test(text)) palette = DECAL_COLOR_PRESETS[3];
+  else if (/violet|purple|void|galaxy/.test(text)) palette = DECAL_COLOR_PRESETS[6];
+  else if (/white|titanium|chrome|silver/.test(text)) palette = DECAL_COLOR_PRESETS[5];
+  else if (/red|crimson|apex|blood|fire/.test(text)) palette = DECAL_COLOR_PRESETS[0];
+
+  const cleanPromptWords = prompt
+    .replace(/[^a-zA-Z0-9\s]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+  const badgeText =
+    cleanPromptWords.length >= 2
+      ? cleanPromptWords
+          .slice(0, 3)
+          .map((w) => w[0])
+          .join("")
+          .toUpperCase()
+      : computeDefaultBadgeText(blueprint.title);
+
+  return {
+    symbol,
+    pattern,
+    frame,
+    badgeText,
+    primaryColor: palette.primary,
+    accentColor: palette.accent,
+    glowIntensity: 1.0,
+    showFloorDecal: true,
+    showHoloBanners: true,
+    showHeroLivery: true,
+  };
 }
 
 function drawRoundedRectPath(
@@ -817,6 +916,265 @@ function createHoloBannerTexture(
 }
 
 /**
+ * Exports a complete 1024x1024 Official Game Brand & 3D Decal Livery Sheet PNG
+ * showing the Mobile App Icon, 3D Floor Crest, Stadium Hologram Banner, and Livery Specs.
+ */
+export function renderBrandKitPosterDataUrl(
+  decal: GameDecalConfig,
+  blueprint: Game3DBlueprint
+): string {
+  if (typeof document === "undefined") return "";
+  const W = 1024;
+  const H = 1024;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+
+  // Background
+  ctx.fillStyle = "#08080c";
+  ctx.fillRect(0, 0, W, H);
+  drawPatternLayer(ctx, W, decal.pattern, decal.primaryColor, decal.accentColor);
+
+  // Header Banner
+  ctx.fillStyle = "rgba(14, 14, 20, 0.94)";
+  drawRoundedRectPath(ctx, 40, 40, W - 80, 128, 28);
+  ctx.fill();
+  ctx.strokeStyle = decal.primaryColor;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = decal.primaryColor;
+  ctx.font = '800 18px "JetBrains Mono", monospace';
+  ctx.textAlign = "left";
+  ctx.fillText(`PLAYER ONE · OFFICIAL 3D GAME BRAND & DECAL KIT · ${decal.badgeText}`, 76, 84);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = '900 42px "Syne", "Space Grotesk", system-ui, sans-serif';
+  ctx.fillText(blueprint.title.toUpperCase().slice(0, 26), 76, 136);
+
+  // Left Panel: 420x420 Mobile Squircle App Icon
+  ctx.fillStyle = "rgba(14, 14, 20, 0.92)";
+  drawRoundedRectPath(ctx, 40, 196, 456, 520, 28);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const iconCanvas = document.createElement("canvas");
+  iconCanvas.width = 380;
+  iconCanvas.height = 380;
+  const iconCtx = iconCanvas.getContext("2d");
+  if (iconCtx) {
+    drawGameIconToContext(iconCtx, 380, decal, blueprint.title);
+    ctx.drawImage(iconCanvas, 78, 224, 380, 380);
+  }
+  ctx.fillStyle = "#e4e4e7";
+  ctx.font = '800 20px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = "center";
+  ctx.fillText("MOBILE APP STORE & FEED ICON", 268, 656);
+  ctx.fillStyle = "#a1a1aa";
+  ctx.font = '600 15px "JetBrains Mono", monospace';
+  ctx.fillText(`${decal.symbol.toUpperCase()} · ${decal.frame.toUpperCase()}`, 268, 686);
+
+  // Right Panel: 3D Arena Center-Court Floor Crest Preview
+  ctx.fillStyle = "rgba(14, 14, 20, 0.92)";
+  drawRoundedRectPath(ctx, 528, 196, 456, 520, 28);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.12)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.save();
+  ctx.translate(756, 412);
+  ctx.strokeStyle = decal.primaryColor;
+  ctx.lineWidth = 5;
+  ctx.setLineDash([22, 12]);
+  ctx.beginPath();
+  ctx.arc(0, 0, 165, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = decal.accentColor;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, 142, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  const symbolCanvas = document.createElement("canvas");
+  symbolCanvas.width = 300;
+  symbolCanvas.height = 300;
+  const sCtx = symbolCanvas.getContext("2d");
+  if (sCtx) {
+    drawSymbolVector(sCtx, 300, decal.symbol, decal.primaryColor, decal.accentColor);
+    ctx.drawImage(symbolCanvas, 606, 262, 300, 300);
+  }
+  ctx.fillStyle = "#e4e4e7";
+  ctx.font = '800 20px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.textAlign = "center";
+  ctx.fillText("3D ARENA FLOOR & CHASSIS DECAL", 756, 656);
+  ctx.fillStyle = "#a1a1aa";
+  ctx.font = '600 15px "JetBrains Mono", monospace';
+  ctx.fillText(`PATTERN: ${decal.pattern.toUpperCase()}`, 756, 686);
+
+  // Bottom Panel: 3D Stadium Hologram Banner & Livery Color Swatches
+  ctx.fillStyle = "rgba(14, 14, 20, 0.94)";
+  drawRoundedRectPath(ctx, 40, 744, W - 80, 240, 28);
+  ctx.fill();
+  ctx.strokeStyle = decal.accentColor;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "left";
+  ctx.font = '800 22px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText("3D VEHICLE / MECH LIVERY & STADIUM HOLOGRAM SPECS", 76, 796);
+
+  // Swatch Boxes
+  ctx.fillStyle = decal.primaryColor;
+  drawRoundedRectPath(ctx, 76, 826, 220, 64, 16);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = '800 18px "JetBrains Mono", monospace';
+  ctx.fillText(`PRIMARY ${decal.primaryColor.toUpperCase()}`, 96, 864);
+
+  ctx.fillStyle = decal.accentColor;
+  drawRoundedRectPath(ctx, 316, 826, 220, 64, 16);
+  ctx.fill();
+  ctx.fillStyle = "#09090d";
+  ctx.font = '800 18px "JetBrains Mono", monospace';
+  ctx.fillText(`ACCENT ${decal.accentColor.toUpperCase()}`, 336, 864);
+
+  ctx.fillStyle = "#18181b";
+  drawRoundedRectPath(ctx, 556, 826, 392, 64, 16);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.2)";
+  ctx.stroke();
+  ctx.fillStyle = "#e4e4e7";
+  ctx.fillText(`HERO: ${(blueprint.heroName || blueprint.title).toUpperCase().slice(0, 18)}`, 578, 864);
+
+  ctx.fillStyle = "#a1a1aa";
+  ctx.font = '600 16px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText(
+    `Includes 3D Center-Court Crest · 4 Perimeter Stadium Holograms · Live 3D Hero Chassis Livery`,
+    76,
+    938
+  );
+
+  return canvas.toDataURL("image/png");
+}
+
+function createHeroEmblemTexture(
+  THREE_NS: typeof THREE,
+  decal: GameDecalConfig
+): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.clearRect(0, 0, size, size);
+  const cx = size / 2;
+  const cy = size / 2;
+
+  // High-contrast tactical crest ring
+  ctx.fillStyle = "rgba(9, 9, 14, 0.78)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = decal.primaryColor;
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.43, 0, Math.PI * 2);
+  ctx.stroke();
+
+  drawSymbolVector(ctx, size * 0.92, decal.symbol, decal.primaryColor, decal.accentColor);
+
+  const tex = new THREE_NS.CanvasTexture(canvas);
+  tex.colorSpace = THREE_NS.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Live-brands all 3D Hero Vehicles, Starfighters, Bots, and Energy Gates in the active scene
+ * with the creator's custom Livery Colors and 3D Hood/Wing/Armor Emblem Decals.
+ */
+export function applyHeroLiveryAndDecalToScene(
+  THREE_NS: typeof THREE,
+  scene: THREE.Scene,
+  decal: GameDecalConfig,
+  trackTexture?: (tex: THREE.Texture) => void
+): void {
+  const enabled = decal.showHeroLivery !== false;
+  const primaryCol = new THREE_NS.Color(decal.primaryColor);
+  const accentCol = new THREE_NS.Color(decal.accentColor);
+
+  // Remove any previously stamped hero decal planes
+  const oldDecals: THREE.Object3D[] = [];
+  const anchors: THREE.Object3D[] = [];
+
+  scene.traverse((obj) => {
+    if (obj.name === "p1HeroDecalMesh") {
+      oldDecals.push(obj);
+    } else if (obj.name === "p1DecalAnchor") {
+      anchors.push(obj);
+    }
+
+    if (enabled && (obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (!m || !m.userData) continue;
+        if (m.userData.liveryRole === "primary" && "color" in m) {
+          (m as THREE.MeshStandardMaterial).color.copy(primaryCol);
+        } else if (m.userData.liveryRole === "accent" && "color" in m) {
+          (m as THREE.MeshStandardMaterial).color.copy(accentCol);
+          if ("emissive" in m) {
+            (m as THREE.MeshStandardMaterial).emissive.copy(accentCol);
+          }
+        }
+      }
+    }
+  });
+
+  for (const old of oldDecals) {
+    old.parent?.remove(old);
+    const mesh = old as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    if (mesh.material) {
+      if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
+      else mesh.material.dispose();
+    }
+  }
+
+  if (!enabled || anchors.length === 0) return;
+
+  const emblemTex = createHeroEmblemTexture(THREE_NS, decal);
+  trackTexture?.(emblemTex);
+
+  for (const anchor of anchors) {
+    const planeGeo = new THREE_NS.PlaneGeometry(0.95, 0.95);
+    const planeMat = new THREE_NS.MeshBasicMaterial({
+      map: emblemTex,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      side: THREE_NS.DoubleSide,
+    });
+    const decalMesh = new THREE_NS.Mesh(planeGeo, planeMat);
+    decalMesh.name = "p1HeroDecalMesh";
+    decalMesh.renderOrder = 3;
+    anchor.add(decalMesh);
+  }
+}
+
+/**
  * Stamps custom 3D In-World Decals (Center-Court Arena Floor Crest + 4 Floating Holographic Stadium Jumbotrons)
  * directly into the live Three.js game scene so every game world looks unmistakably branded.
  */
@@ -834,20 +1192,38 @@ export function create3DWorldDecalRig(
     const floorTex = createFloorDecalTexture(THREE_NS, decal, title);
     trackTexture?.(floorTex);
 
-    const floorGeo = new THREE_NS.PlaneGeometry(13.5, 13.5);
+    const floorGeo = new THREE_NS.PlaneGeometry(14.5, 14.5);
     const floorMat = new THREE_NS.MeshBasicMaterial({
       map: floorTex,
       transparent: true,
-      opacity: Math.min(0.95, 0.68 * decal.glowIntensity),
+      opacity: Math.min(0.96, 0.72 * decal.glowIntensity),
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
     });
     const floorMesh = new THREE_NS.Mesh(floorGeo, floorMat);
+    floorMesh.name = "p1FloorDecal";
     floorMesh.rotation.x = -Math.PI / 2;
     floorMesh.position.set(0, 0.05, 0);
     floorMesh.renderOrder = 2;
     rig.add(floorMesh);
+
+    // Outer animated holographic orbital ring around the floor crest
+    const ringGeo = new THREE_NS.RingGeometry(7.2, 7.55, 48);
+    const ringMat = new THREE_NS.MeshBasicMaterial({
+      color: decal.primaryColor,
+      transparent: true,
+      opacity: Math.min(0.85, 0.55 * decal.glowIntensity),
+      side: THREE_NS.DoubleSide,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const ringMesh = new THREE_NS.Mesh(ringGeo, ringMat);
+    ringMesh.name = "p1FloorRing";
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.set(0, 0.055, 0);
+    rig.add(ringMesh);
   }
 
   // 2. 4 Floating 3D Holographic Stadium Jumbotron Banners around the arena perimeter
@@ -855,29 +1231,50 @@ export function create3DWorldDecalRig(
     const bannerTex = createHoloBannerTexture(THREE_NS, decal, title);
     trackTexture?.(bannerTex);
 
-    const bannerGeo = new THREE_NS.PlaneGeometry(11.5, 3.6);
+    const bannerGeo = new THREE_NS.PlaneGeometry(12.2, 3.8);
     const bannerMat = new THREE_NS.MeshBasicMaterial({
       map: bannerTex,
       transparent: true,
-      opacity: Math.min(0.96, 0.85 * decal.glowIntensity),
+      opacity: Math.min(0.96, 0.88 * decal.glowIntensity),
       side: THREE_NS.DoubleSide,
       depthWrite: false,
     });
 
-    const placements: Array<{ x: number; y: number; z: number; ry: number }> = [
-      { x: 0, y: 9.5, z: -26, ry: 0 },
-      { x: 26, y: 9.5, z: 0, ry: -Math.PI / 2 },
-      { x: -26, y: 9.5, z: 0, ry: Math.PI / 2 },
-      { x: 0, y: 9.5, z: 26, ry: Math.PI },
+    const placements: Array<{ x: number; y: number; z: number; ry: number; phase: number }> = [
+      { x: 0, y: 9.5, z: -26, ry: 0, phase: 0 },
+      { x: 26, y: 9.5, z: 0, ry: -Math.PI / 2, phase: 1.57 },
+      { x: -26, y: 9.5, z: 0, ry: Math.PI / 2, phase: 3.14 },
+      { x: 0, y: 9.5, z: 26, ry: Math.PI, phase: 4.71 },
     ];
 
     for (const p of placements) {
       const mesh = new THREE_NS.Mesh(bannerGeo, bannerMat);
+      mesh.name = "p1HoloBanner";
       mesh.position.set(p.x, p.y, p.z);
       mesh.rotation.y = p.ry;
+      mesh.userData.baseY = p.y;
+      mesh.userData.phase = p.phase;
       rig.add(mesh);
     }
   }
 
   return rig;
+}
+
+/**
+ * Animates the 3D Arena Decal Rig at 60fps (gentle holographic banner levitation & orbital pulse).
+ */
+export function update3DWorldDecalRig(rig: THREE.Group | null, elapsed: number): void {
+  if (!rig) return;
+  for (let i = 0; i < rig.children.length; i++) {
+    const child = rig.children[i];
+    if (child.name === "p1HoloBanner") {
+      const baseY = typeof child.userData.baseY === "number" ? child.userData.baseY : 9.5;
+      const phase = typeof child.userData.phase === "number" ? child.userData.phase : 0;
+      child.position.y = baseY + Math.sin(elapsed * 1.6 + phase) * 0.35;
+    } else if (child.name === "p1FloorRing") {
+      const s = 1 + Math.sin(elapsed * 2.2) * 0.025;
+      child.scale.set(s, s, 1);
+    }
+  }
 }

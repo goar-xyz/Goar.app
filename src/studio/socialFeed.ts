@@ -35,22 +35,30 @@ import type {
   LightingPresetId,
 } from "../engine3d/types";
 import { DEFAULT_AVATAR_CONFIG } from "../engine3d/avatarBuilder";
+import { isHtmlGameSource } from "../engine3d/cdnLibraryRegistry";
 import { SHOWCASE_GAMES } from "../games3d";
+
+export function isOfficialShowcaseId(id: string | undefined | null): boolean {
+  if (!id) return false;
+  return id.startsWith("showcase-") || id.startsWith("flagship-");
+}
 
 export interface CreatorProfile {
   uid: string;
   displayName: string;
   handle: string;
+  goarTag: string;
+  goarTagClaimed: boolean;
   avatarColor: string;
   bio: string;
   avatar: AvatarConfig;
 }
 
-export type PlayDropVisibility = "public" | "unlisted" | "private";
+export type GameVisibility = "public" | "unlisted" | "private";
 
 export interface SocialFeedGame {
   id: string;
-  visibility: PlayDropVisibility;
+  visibility: GameVisibility;
   authorUid: string;
   authorName: string;
   authorHandle: string;
@@ -133,10 +141,22 @@ function parseAvatarFromDoc(data: Record<string, unknown>, fallbackAccent: strin
   };
 }
 
+function deriveDefaultGoarTag(rawName: string, uid: string): string {
+  const base = rawName
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 14);
+  const suffix = uid.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 4) || "101";
+  const candidate = base.length >= 3 ? `${base}_${suffix}` : `goar_${suffix}`;
+  return candidate.slice(0, 20);
+}
+
 export function deriveCreatorProfileFromUser(user: User): CreatorProfile {
-  const rawName = user.displayName || user.email?.split("@")[0] || "Player One";
-  const displayName = clampStr(rawName, 1, 48, "Player One");
-  const baseHandle = sanitizeHandle(rawName);
+  const rawName = user.displayName || user.email?.split("@")[0] || "goar Player";
+  const displayName = clampStr(rawName, 1, 48, "goar Player");
+  const defaultGoarTag = deriveDefaultGoarTag(rawName, user.uid);
   const colorIdx =
     user.uid.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) %
     AVATAR_COLORS.length;
@@ -144,9 +164,11 @@ export function deriveCreatorProfileFromUser(user: User): CreatorProfile {
   return {
     uid: sanitizeId(user.uid, "user"),
     displayName,
-    handle: baseHandle,
+    handle: defaultGoarTag,
+    goarTag: defaultGoarTag,
+    goarTagClaimed: false,
     avatarColor: accent,
-    bio: "Building 3D worlds & hanging out in Player One.",
+    bio: "Playing & building flagship worlds on goar.app.",
     avatar: {
       ...DEFAULT_AVATAR_CONFIG,
       accent,
@@ -155,7 +177,7 @@ export function deriveCreatorProfileFromUser(user: User): CreatorProfile {
 }
 
 /**
- * Ensures the signed-in user's public creator & 3D character profile exists in `/users/{uid}`
+ * Ensures the signed-in user's public creator & GoarTag profile exists in `/users/{uid}`
  * with zero PII stored.
  */
 export async function ensureUserProfile(user: User): Promise<CreatorProfile> {
@@ -168,10 +190,19 @@ export async function ensureUserProfile(user: User): Promise<CreatorProfile> {
     if (snap.exists()) {
       const data = snap.data();
       const avatarColor = clampStr(data.avatarColor, 4, 16, profile.avatarColor);
+      const savedHandle = sanitizeHandle(data.goarTag || data.handle || profile.goarTag);
+      const normalizedTag = savedHandle
+        .replace(/-/g, "_")
+        .replace(/[^a-z0-9_]/g, "")
+        .slice(0, 20);
+      const resolvedTag =
+        normalizedTag.length >= 3 ? normalizedTag : profile.goarTag;
       return {
         uid: profile.uid,
         displayName: clampStr(data.displayName, 1, 48, profile.displayName),
-        handle: sanitizeHandle(data.handle || profile.handle),
+        handle: resolvedTag,
+        goarTag: resolvedTag,
+        goarTagClaimed: Boolean(data.goarTagClaimed),
         avatarColor,
         bio: clampStr(data.bio, 0, 180, profile.bio),
         avatar: parseAvatarFromDoc(data, avatarColor),
@@ -181,7 +212,9 @@ export async function ensureUserProfile(user: User): Promise<CreatorProfile> {
     await setDoc(ref, {
       uid: profile.uid,
       displayName: profile.displayName,
-      handle: profile.handle,
+      handle: profile.goarTag,
+      goarTag: profile.goarTag,
+      goarTagClaimed: false,
       avatarColor: profile.avatarColor,
       bio: profile.bio,
       avatarBody: profile.avatar.body,
@@ -246,6 +279,8 @@ export async function saveUserAvatarProfile(
       uid: cleanUid,
       displayName,
       handle,
+      goarTag: handle.replace(/-/g, "_").slice(0, 20),
+      goarTagClaimed: true,
       avatarColor,
       bio,
       avatar,
@@ -256,7 +291,7 @@ export async function saveUserAvatarProfile(
 }
 
 /**
- * Lists registered Player One users for direct room/game invitations.
+ * Lists registered goar.app users for direct room/game invitations.
  * Strictly requires authentication (`allow list: if isSignedIn() && resource.data.uid is string`).
  */
 export async function listDirectoryPlayers(currentUid?: string): Promise<CreatorProfile[]> {
@@ -271,10 +306,13 @@ export async function listDirectoryPlayers(currentUid?: string): Promise<Creator
       const uid = String(d.uid || docSnap.id);
       if (currentUid && uid === currentUid) return;
       const avatarColor = clampStr(d.avatarColor as string, 4, 16, "#ef4444");
+      const tag = sanitizeHandle(String(d.goarTag || d.handle || "player"));
       results.push({
         uid,
         displayName: clampStr(d.displayName as string, 1, 48, "Player"),
-        handle: sanitizeHandle(String(d.handle || "player")),
+        handle: tag,
+        goarTag: tag,
+        goarTagClaimed: Boolean(d.goarTagClaimed),
         avatarColor,
         bio: clampStr(d.bio as string, 0, 180, ""),
         avatar: parseAvatarFromDoc(d, avatarColor),
@@ -297,40 +335,34 @@ export async function signOutCreator(): Promise<void> {
 }
 
 /**
- * Converts the 6 built-in showcase games into baseline SocialFeedGame items
- * so the feed is immediately populated and swipeable even before community posts load,
- * and merges smoothly with live Firestore published_games.
+ * Converts all 100 built-in flagship games into baseline SocialFeedGame items
+ * so the feed is immediately populated and swipeable, and merges smoothly with live Firestore published_games.
  */
 export function getShowcaseFeedGames(): SocialFeedGame[] {
-  const studioHandles = [
-    { name: "Nova Drift Labs", handle: "novadrift", color: "#f59e0b", likes: 142, plays: 890 },
-    { name: "Aether Squadron", handle: "aetherworks", color: "#38bdf8", likes: 118, plays: 740 },
-    { name: "Verdant Monolith", handle: "monolith3d", color: "#34d399", likes: 96, plays: 615 },
-    { name: "Chrono Architects", handle: "chronolab", color: "#fb923c", likes: 84, plays: 520 },
-    { name: "Kinetic Prism", handle: "prismforge", color: "#a78bfa", likes: 109, plays: 680 },
-    { name: "Alpine Outpost", handle: "alpine3d", color: "#f43f5e", likes: 91, plays: 590 },
-  ];
-
   return SHOWCASE_GAMES.map((g, idx) => {
-    const meta = studioHandles[idx % studioHandles.length];
+    const authorName = g.blueprint.creator || "Player One Studios";
+    const handle = sanitizeHandle(authorName);
+    const seed = g.id.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    const likes = 120 + ((seed * 37 + idx * 19) % 420);
+    const plays = likes * 6 + ((seed * 13) % 340);
     return {
       id: g.id,
       visibility: "public",
-      authorUid: `studio_${meta.handle}`,
-      authorName: meta.name,
-      authorHandle: meta.handle,
-      authorAvatarColor: meta.color,
+      authorUid: `studio_${handle}`,
+      authorName,
+      authorHandle: handle,
+      authorAvatarColor: g.blueprint.accentColor || AVATAR_COLORS[idx % AVATAR_COLORS.length],
       blueprint: g.blueprint,
       source: g.source,
       remixedFromId: "",
       remixedFromTitle: "",
       remixedFromAuthor: "",
-      likesCount: meta.likes,
+      likesCount: likes,
       commentsCount: 0,
-      remixesCount: Math.max(2, Math.floor(meta.likes / 9)),
-      playsCount: meta.plays,
-      highScore: g.bestScore || 1250 + idx * 350,
-      highScoreHolder: meta.name,
+      remixesCount: Math.max(4, Math.floor(likes / 8)),
+      playsCount: plays,
+      highScore: g.bestScore || 2400 + ((seed * 41) % 7500),
+      highScoreHolder: authorName,
       createdAtMs: g.createdAt,
       isShowcase: true,
     };
@@ -373,7 +405,7 @@ function docToSocialFeedGame(id: string, data: Record<string, unknown>): SocialF
   const createdAtMs = typeof ts?.toMillis === "function" ? ts.toMillis() : Date.now();
 
   const rawVis = String(data.visibility || "public");
-  const visibility: PlayDropVisibility =
+  const visibility: GameVisibility =
     rawVis === "unlisted" || rawVis === "private" ? rawVis : "public";
 
   return {
@@ -400,7 +432,7 @@ function docToSocialFeedGame(id: string, data: Record<string, unknown>): SocialF
 }
 
 /**
- * Fetches a single published PlayDrop game by ID (`?drop=<id>` or `?game=<id>`).
+ * Fetches a single published Player One game by ID (`?game=<id>`).
  * Supports `public`, `unlisted` (anyone with link), and `private` (creator only).
  */
 export async function fetchPublishedGameById(gameId: string): Promise<SocialFeedGame | null> {
@@ -415,7 +447,9 @@ export async function fetchPublishedGameById(gameId: string): Promise<SocialFeed
     const snap = await getDoc(doc(db, "published_games", cleanId));
     if (!snap.exists()) return null;
     const parsed = docToSocialFeedGame(snap.id, snap.data());
-    return parsed.source.includes("function createGame") ? parsed : null;
+    return parsed.source.includes("function createGame") || isHtmlGameSource(parsed.source)
+      ? parsed
+      : null;
   } catch {
     return null;
   }
@@ -442,7 +476,7 @@ export function subscribePublishedGamesFeed(
       const communityGames: SocialFeedGame[] = [];
       snapshot.forEach((docSnap) => {
         const parsed = docToSocialFeedGame(docSnap.id, docSnap.data());
-        if (parsed.source.includes("function createGame")) {
+        if (parsed.source.includes("function createGame") || isHtmlGameSource(parsed.source)) {
           communityGames.push(parsed);
         }
       });
@@ -461,22 +495,22 @@ export function subscribePublishedGamesFeed(
 }
 
 /**
- * Publishes or updates a 3D game as a PlayDrop Cloud Drop (`/published_games/{gameId}`)
+ * Publishes or updates a 3D game to Player One Cloud (`/published_games/{gameId}`)
  * with `public`, `unlisted`, or `private` visibility.
  * Enforces all volumetric and regex constraints from `firebase-blueprint.json`.
  */
 export async function publishGameToFeed(params: {
   game: GameRecord;
   creator: CreatorProfile;
-  visibility?: PlayDropVisibility;
+  visibility?: GameVisibility;
   remixedFrom?: { id: string; title: string; authorHandle: string } | null;
 }): Promise<SocialFeedGame> {
   const { game, creator, remixedFrom } = params;
-  const visibility: PlayDropVisibility =
+  const visibility: GameVisibility =
     params.visibility === "unlisted" || params.visibility === "private"
       ? params.visibility
       : "public";
-  const rawId = game.id.startsWith("showcase-")
+  const rawId = isOfficialShowcaseId(game.id)
     ? `drop_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
     : game.id;
   const gameId = sanitizeId(rawId, `drop_${Date.now()}`);
@@ -560,7 +594,7 @@ export async function publishGameToFeed(params: {
     await setDoc(ref, payload);
 
     // If remixed from an existing community game in Firestore, bump its remixesCount
-    if (remixedFrom?.id && !remixedFrom.id.startsWith("showcase-")) {
+    if (remixedFrom?.id && !isOfficialShowcaseId(remixedFrom.id)) {
       const parentRef = doc(db, "published_games", sanitizeId(remixedFrom.id));
       const parentSnap = await getDoc(parentRef);
       if (parentSnap.exists()) {
@@ -590,7 +624,7 @@ export async function checkUserLikedGame(
   gameId: string,
   userUid: string
 ): Promise<boolean> {
-  if (!gameId || gameId.startsWith("showcase-") || !userUid) return false;
+  if (!gameId || isOfficialShowcaseId(gameId) || !userUid) return false;
   const cleanGameId = sanitizeId(gameId);
   const cleanUid = sanitizeId(userUid);
   const path = `published_games/${cleanGameId}/likes/${cleanUid}`;
@@ -651,7 +685,7 @@ export function subscribeGameComments(
   gameId: string,
   onUpdate: (comments: SocialComment[]) => void
 ): Unsubscribe {
-  if (!gameId || gameId.startsWith("showcase-")) {
+  if (!gameId || isOfficialShowcaseId(gameId)) {
     onUpdate([]);
     return () => {};
   }
@@ -762,7 +796,7 @@ export async function recordPublishedGameScore(params: {
   holderName: string;
   incrementPlay?: boolean;
 }): Promise<void> {
-  if (!params.gameId || params.gameId.startsWith("showcase-") || !auth.currentUser) {
+  if (!params.gameId || isOfficialShowcaseId(params.gameId) || !auth.currentUser) {
     return;
   }
   const cleanGameId = sanitizeId(params.gameId);
@@ -797,7 +831,7 @@ export async function recordPublishedGameScore(params: {
 }
 
 export async function deletePublishedGame(gameId: string): Promise<void> {
-  if (!gameId || gameId.startsWith("showcase-")) return;
+  if (!gameId || isOfficialShowcaseId(gameId)) return;
   const cleanGameId = sanitizeId(gameId);
   const path = `published_games/${cleanGameId}`;
   try {

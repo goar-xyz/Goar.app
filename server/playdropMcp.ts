@@ -2,30 +2,43 @@ import express, { type Request, type Response, type Router } from "express";
 import { getServerApiKey, checkModelCallGuardrails } from "./gemini-proxy";
 import { CONFIG } from "../src/config";
 import { SHOWCASE_GAMES, buildFallbackBlueprint, getShowcaseByGenre } from "../src/games3d";
+import {
+  DESIGN_STYLE_PACKS,
+  getDesignLibrarySnapshot,
+} from "../src/engine3d/designLibrary";
+import { runAdkArtDirectionStudio } from "./adkArtStudio";
+import {
+  getCustomModulesPromptBlock,
+  listCustomNormalizedModules,
+  normalizeThreeJsSnippet,
+  type NormalizedModuleCategory,
+} from "./moduleNormalizer";
 import type { Game3DBlueprint, GameGenre3D, LightingPresetId } from "../src/engine3d/types";
 
 const UPSTREAM = (
   process.env.GEMINI_UPSTREAM || "https://generativelanguage.googleapis.com"
 ).replace(/\/$/, "");
 
-export const PLAYDROP_SDK_DOCS = `# Player One × PlayDrop 3D Game SDK Specification (createGame Contract)
+export const PLAYER_ONE_SDK_SPEC = `# Player One 3D Engine (Three.js + Anime.js) & SDK Specification
 
-PlayDrop MCP & Player One compile self-contained 60fps Three.js 3D WebGL2 games that run immediately in the browser and can be published as instant cloud drops (\`public\`, \`unlisted\`, or \`private\`).
+Player One compiles minimal, fast, 60fps Three.js WebGL2 + single-loop Anime.js games by dynamically composing 7 internal modular engine pillars & 18 playable archetypes:
+1. Shaders, Gerstner Water, Volumetric Skies, GPU Wind-Swayed Instanced Biomes & Festival/Firework Rigs (\`ctx.studio.shaders\`)
+2. GPU Ribbon Motion Trails, Vertex-Shader Particle Fields & Unified Stylized/Painterly/Cinematic Post-FX (\`ctx.studio.vfx\`, \`ctx.studio.postFx\`)
+3. Single-Loop Synchronized Anime.js Motion, Springs & Choreography (\`ctx.studio.motion\`) + Declarative Procedural Animator (\`ctx.studio.animator\`)
+4. Procedural WorldCraft Generators (\`ctx.studio.worldCraft\`) & 24 Composite PBR Prefabs (\`ctx.studio.prefabs\`)
+5. Zero-GC Vehicle, FPS, Boat, Skate, Explorer, Platformer, Hover-Spring & Combat Physics Rigs (\`ctx.studio.behaviors\`) + Dynamic Camera Rigs (\`ctx.studio.cameraRig\`)
+6. Layered Procedural Web Audio Soundscapes & Dynamic SFX (\`ctx.studio.audio\`)
+7. 10 Deep Technique Systems (\`ctx.studio.systems\`): Volumetric Cloud Sea, Floating Sky Islands, GPU Boid Flocks, Live Turf Surface Painting, Elemental Spell Reactions, 3-Hit Melee Combo & Timed Parry, 6-DOF Airship Flight, Spline Pod Racing AI, Golden-Angle Phyllotaxis Flora, Branching Storm Lightning & Rotating Bronze Astrolabe Mechanisms.
 
 ## 1. Entry Point Contract
-Every game script MUST define a single top-level function:
+Every game script defines a single top-level function:
 \`\`\`javascript
 function createGame(ctx) {
   const { THREE, scene, camera, studio, hud, blueprint, sdk } = ctx;
-  const { palette } = studio.setupLighting(blueprint.lighting);
-  const horizonRig = studio.behaviors.createWorldTasteRig({
-    radius: 170,
-    accentHex: blueprint.accentColor,
-    silhouetteCount: 28,
-    includeHorizonRing: true,
-  });
+  const { keyLight, hemiLight, rimLight, palette } = studio.setupLighting(blueprint.lighting);
+  studio.postFx.configure({ grade: "golden-cinema", bloomStrength: 0.4 });
+  studio.audio.setSoundscape("ocean-surf", 0.22);
 
-  // Return the 60fps lifecycle controller
   return {
     update(dt, input, mode) {
       studio.particles.update(dt);
@@ -37,55 +50,96 @@ function createGame(ctx) {
 }
 \`\`\`
 
-## 2. StudioKit & GDevelop-Style Zero-GC Behaviors (\`ctx.studio\`)
-- \`studio.setupLighting(presetId)\`: Configures sky dome, atmospheric exponential fog, directional key light with shadows, hemisphere fill, and rim backlight (\`"golden-dusk"\` | \`"emerald-ruins"\` | \`"deep-orbital"\` | \`"alpine-twilight"\`).
-- \`studio.textures\`: \`asphalt()\`, \`gridFloor(accentHex, bgHex)\`, \`stoneTile()\`, \`sandstone()\`, \`brushedMetal()\`, \`carbonFiber()\`, \`woodPlank()\`, \`contactShadow()\`.
-- \`studio.materials\`: \`metal(hex, roughness, metalness)\`, \`painted(hex, clearcoat, roughness)\`, \`emissive(hex, intensity)\`, \`glass(hex, opacity)\`, \`matte(hex, roughness)\`.
-- \`studio.prefabs\`: \`createHoverRacer\`, \`createStarfighter\`, \`createExplorerBot\`, \`createGuardianDrone\`, \`createMeteorRock\`, \`createPineTree\`, \`createCrystalCluster\`, \`createTemplePillar\`, \`createEnergyGate\`, \`createCollectibleShard\`.
-- \`studio.behaviors\`:
-  - \`createPlatformerBody({ gravity, jumpSpeed, maxJumps, coyoteTime, jumpBuffer })\`
-  - \`createTopDownMotor({ maxSpeed, accel, drag, dashSpeed, dashDuration, dashCooldown })\`
-  - \`createTurretBrain({ range, fireInterval, projectileSpeed })\`
-  - \`createHomingChaser({ maxSpeed, turnRate, orbitRadius })\`
-  - \`createWaveDirector({ baseSpawnInterval, waveDuration, bossEvery })\`
-  - \`createWorldTasteRig({ radius, accentHex, silhouetteCount, includeHorizonRing })\`
-- \`studio.particles\`: \`burst(pos, colorHex, count, speed)\`, \`ring(pos, colorHex, maxScale)\`, \`update(dt)\`, \`clear()\`.
-- \`studio.audio.play(sfx)\`: \`"jump"\` | \`"shoot"\` | \`"hit"\` | \`"coin"\` | \`"boost"\` | \`"explosion"\` | \`"shield"\` | \`"dash"\` | \`"win"\` | \`"gameover"\` | \`"click"\`.
-- \`studio.cameraRig\`: \`follow(targetPos, offset, lookAhead, dt, smooth, bankAngle)\`, \`orbitAttract(center, radius, height, speed, elapsed)\`, \`shake(intensity)\`, \`setFov(targetFov, dt)\`.
-
-## 3. HUD & PlayDrop Cloud Bridge (\`ctx.hud\` & \`ctx.sdk\`)
-- \`hud.setScore(n)\`, \`hud.addScore(delta)\`, \`hud.setLives(n)\`, \`hud.setWave(n)\`, \`hud.setCombo(n)\`, \`hud.setSpeed(n)\`, \`hud.setEnergy(0..100)\`, \`hud.toast(msg)\`, \`hud.gameOver(reason)\`.
-- \`sdk.sendScore(score)\`, \`sdk.levelComplete(wave)\`, \`sdk.saveData(key, value)\`, \`sdk.loadData(key)\`.
+## 2. Player One Runtime SDK (\`ctx.sdk\` & \`window.PlayerOneSDK\`)
+- \`sdk.sendScore(score)\`, \`sdk.levelComplete(wave)\`, \`sdk.showInterstitial(placement)\`, \`sdk.showRewarded(placement)\`, \`sdk.saveData(key, value)\`, \`sdk.loadData(key)\`.
+- Host containers attach \`window.PlayerOneSDK\` (\`ready\`, \`sessionStart\`, \`sessionEnd\`, \`submitScore\`, \`levelComplete\`, \`onPause\`, \`onResume\`, \`onAudioChange\`, \`requestBreak\`, \`storage\`).
 `;
 
 const MCP_TOOLS = [
   {
-    name: "get_documentation",
+    name: "get_sdk_spec",
     description:
-      "Returns the full Player One × PlayDrop 3D Three.js game engine documentation, createGame(ctx) contract, GDevelop zero-GC 3D behaviors, and world-taste visual quality rules.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        topic: {
-          type: "string",
-          description: "Optional topic filter: 'all', 'behaviors', 'prefabs', or 'sdk'.",
-        },
-      },
-    },
-  },
-  {
-    name: "list_showcase_templates",
-    description:
-      "Lists the 6 commercial-grade 3D game reference templates (racer, shooter, platformer, maze, arena, dodger) available for remixing or reference.",
+      "Returns the first-party Player One 3D Engine (Three.js + Anime.js) & SDK specification, createGame(ctx) contract, and window.PlayerOneSDK runtime hooks.",
     inputSchema: {
       type: "object",
       properties: {},
     },
   },
   {
-    name: "generate_3d_game",
+    name: "list_design_library",
     description:
-      "Generates a complete playable 3D Three.js game (blueprint + createGame(ctx) source code) from a natural-language concept using Gemini.",
+      "Returns the complete agent-only 7-pillar Player One Engine Library: 18 playable archetypes, 10 deep technique systems (studio.systems), GLSL shaders/water/skies/biomes, GPU VFX & stylized post-FX, Anime.js motion presets, 24 PBR prefabs, physics/camera rigs, soundscapes, style packs, and any custom normalized modules.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        section: {
+          type: "string",
+          enum: ["all", "archetypes", "systems", "styles", "animations", "motion", "shaders", "vfx", "prefabs", "worldcraft", "modules"],
+          description: "Optional catalog filter.",
+        },
+      },
+    },
+  },
+  {
+    name: "ingest_threejs_module",
+    description:
+      "Agent-Only Snippet Normalizer: converts raw Three.js, GLSL shader, particle, or camera inspiration source code into a clean, commercially safe, sandbox-verified Player One lifecycle module (mount/update/setParams/dispose) and registers it for immediate use in future one-prompt games.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sourceCode: {
+          type: "string",
+          description: "Raw Three.js or GLSL inspiration snippet to distill and normalize.",
+        },
+        name: {
+          type: "string",
+          description: "Optional display name for the normalized engine module.",
+        },
+        category: {
+          type: "string",
+          enum: ["shader", "world", "vfx", "physics", "camera", "motion", "prefab"],
+          description: "Target engine pillar category.",
+        },
+        notes: {
+          type: "string",
+          description: "Optional notes about intended visual style or parameters.",
+        },
+      },
+      required: ["sourceCode"],
+    },
+  },
+  {
+    name: "list_showcase_templates",
+    description:
+      "Lists the 6 built-in playable 3D reference games (racer, shooter, platformer, maze, arena, dodger) for fast composition or remixing.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "generate_artwork",
+    description:
+      "Runs the Player One ADK Art Director + Nano Banana image pipeline to generate a unique 1:1 commercial game icon, 16:9 start-screen cover artwork, and matched livery palette.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Game title." },
+        genre: {
+          type: "string",
+          enum: ["racer", "shooter", "platformer", "maze", "arena", "dodger"],
+        },
+        concept: { type: "string", description: "World and hero visual description." },
+        stylePrompt: { type: "string", description: "Optional art direction style override." },
+        quality: { type: "string", enum: ["fast", "hd"] },
+      },
+      required: ["title", "genre", "concept"],
+    },
+  },
+  {
+    name: "assemble_3d_game",
+    description:
+      "Assembles a complete playable 3D Three.js + Anime.js game (blueprint + createGame(ctx) source) by dynamically composing Player One's 6 internal engine pillars, style packs, and custom normalized modules.",
     inputSchema: {
       type: "object",
       properties: {
@@ -97,6 +151,15 @@ const MCP_TOOLS = [
         concept: {
           type: "string",
           description: "Creative concept and world description.",
+        },
+        stylePackId: {
+          type: "string",
+          description: "Optional Design Style Pack ID from list_design_library.",
+        },
+        animationIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional list of Motion/Animation Preset IDs to incorporate.",
         },
         lighting: {
           type: "string",
@@ -112,9 +175,9 @@ const MCP_TOOLS = [
     },
   },
   {
-    name: "tweak_3d_game",
+    name: "remix_3d_game",
     description:
-      "Applies a conversational live modification to an existing 3D game's createGame(ctx) source code while preserving 60fps behavior and HUD lifecycle.",
+      "Applies a focused live modification to an existing createGame(ctx) source script while preserving 60fps performance and PlayerOneSDK lifecycle hooks.",
     inputSchema: {
       type: "object",
       properties: {
@@ -124,7 +187,7 @@ const MCP_TOOLS = [
         },
         instruction: {
           type: "string",
-          description: "Natural-language change request (e.g., 'Add a crimson boss wave every 3 waves').",
+          description: "Natural-language change request or library preset to apply.",
         },
       },
       required: ["source", "instruction"],
@@ -183,15 +246,13 @@ export function createPlaydropMcpRouter(): Router {
   const router = express.Router();
   router.use(express.json({ limit: "2mb" }));
 
-  // 1. GET /api/mcp/manifest — Human & Agent readable PlayDrop MCP manifest
+  // 1. GET /api/mcp/manifest — First-party Player One Builder MCP manifest
   router.get("/manifest", (_req: Request, res: Response) => {
     res.status(200).json({
-      name: "player-one-playdrop-mcp",
-      title: "Player One × PlayDrop 3D Game Studio MCP Server",
-      version: "1.0.0",
+      name: "player-one-builder-mcp",
+      title: "Player One Builder MCP Server",
+      version: "2.0.0",
       protocolVersion: "2024-11-05",
-      upstreamCompatibleWith: "https://mcp.playdrop.ai/mcp",
-      pluginSkill: "playdrop-ai/playdrop-plugin",
       capabilities: {
         tools: { listChanged: false },
       },
@@ -200,12 +261,22 @@ export function createPlaydropMcpRouter(): Router {
     });
   });
 
-  // 2. GET /api/mcp/docs — Direct documentation fetch
+  // 2. GET /api/mcp/library — Direct HTTP inspection of the Agent-Only 6-Pillar Engine Library
+  router.get("/library", (req: Request, res: Response) => {
+    const section = typeof req.query.section === "string" ? req.query.section : "all";
+    res.status(200).json({
+      ok: true,
+      ...getDesignLibrarySnapshot(section),
+      customNormalizedModules: listCustomNormalizedModules(),
+    });
+  });
+
+  // 3. GET /api/mcp/docs — Direct SDK specification fetch
   router.get("/docs", (_req: Request, res: Response) => {
     res.status(200).json({
       ok: true,
-      documentation: PLAYDROP_SDK_DOCS,
-      showcaseGenres: SHOWCASE_GAMES.map((g) => ({
+      specification: PLAYER_ONE_SDK_SPEC,
+      showcaseTemplates: SHOWCASE_GAMES.map((g) => ({
         id: g.id,
         genre: g.blueprint.genre,
         title: g.blueprint.title,
@@ -214,7 +285,7 @@ export function createPlaydropMcpRouter(): Router {
     });
   });
 
-  // 3. POST /api/mcp — Standard JSON-RPC 2.0 MCP endpoint (initialize, tools/list, tools/call)
+  // 4. POST /api/mcp — Standard JSON-RPC 2.0 MCP endpoint (initialize, tools/list, tools/call)
   router.post("/", async (req: Request, res: Response) => {
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const jsonrpc = "2.0";
@@ -229,8 +300,8 @@ export function createPlaydropMcpRouter(): Router {
         result: {
           protocolVersion: "2024-11-05",
           serverInfo: {
-            name: "player-one-playdrop-mcp",
-            version: "1.0.0",
+            name: "player-one-builder-mcp",
+            version: "2.0.0",
           },
           capabilities: {
             tools: {},
@@ -256,7 +327,41 @@ export function createPlaydropMcpRouter(): Router {
       const args = params.arguments && typeof params.arguments === "object" ? params.arguments : {};
 
       try {
-        if (toolName === "get_documentation") {
+        if (toolName === "get_sdk_spec" || toolName === "get_documentation") {
+          res.status(200).json({
+            jsonrpc,
+            id,
+            result: {
+              content: [{ type: "text", text: PLAYER_ONE_SDK_SPEC }],
+            },
+          });
+          return;
+        }
+
+        if (toolName === "list_design_library" || toolName === "list_engine_modules") {
+          const snapshot = {
+            ...getDesignLibrarySnapshot(
+              typeof args.section === "string" ? args.section : "all"
+            ),
+            customNormalizedModules: listCustomNormalizedModules(),
+          };
+          res.status(200).json({
+            jsonrpc,
+            id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify(snapshot, null, 2) }],
+            },
+          });
+          return;
+        }
+
+        if (toolName === "ingest_threejs_module") {
+          const normalized = await normalizeThreeJsSnippet({
+            sourceCode: String(args.sourceCode || ""),
+            name: typeof args.name === "string" ? args.name : undefined,
+            category: typeof args.category === "string" ? (args.category as NormalizedModuleCategory) : undefined,
+            notes: typeof args.notes === "string" ? args.notes : undefined,
+          });
           res.status(200).json({
             jsonrpc,
             id,
@@ -264,7 +369,15 @@ export function createPlaydropMcpRouter(): Router {
               content: [
                 {
                   type: "text",
-                  text: PLAYDROP_SDK_DOCS,
+                  text: JSON.stringify(
+                    {
+                      ok: true,
+                      registeredModule: normalized,
+                      totalCustomModules: listCustomNormalizedModules().length,
+                    },
+                    null,
+                    2
+                  ),
                 },
               ],
             },
@@ -284,10 +397,62 @@ export function createPlaydropMcpRouter(): Router {
             jsonrpc,
             id,
             result: {
+              content: [{ type: "text", text: JSON.stringify(list, null, 2) }],
+            },
+          });
+          return;
+        }
+
+        if (toolName === "generate_artwork") {
+          const genre = (["racer", "shooter", "platformer", "maze", "arena", "dodger"].includes(
+            String(args.genre)
+          )
+            ? String(args.genre)
+            : "racer") as GameGenre3D;
+          const concept = String(args.concept || "High-speed canyon racer").slice(0, 300);
+          const blueprint = buildFallbackBlueprint({
+            genre,
+            concept,
+            lighting: "golden-dusk",
+            creator: "Player One Agent",
+            mechanic: "",
+          });
+          if (typeof args.title === "string" && args.title.trim()) {
+            blueprint.title = args.title.trim().slice(0, 60);
+          }
+
+          const apiKey = getServerApiKey();
+          if (!apiKey) {
+            throw new Error("GEMINI_API_KEY is not configured on the server.");
+          }
+          const artResult = await runAdkArtDirectionStudio({
+            apiKey,
+            blueprint,
+            concept,
+            stylePrompt: typeof args.stylePrompt === "string" ? args.stylePrompt : undefined,
+            quality: args.quality === "hd" ? "hd" : "fast",
+            generateBanner: true,
+          });
+
+          res.status(200).json({
+            jsonrpc,
+            id,
+            result: {
               content: [
                 {
                   type: "text",
-                  text: JSON.stringify(list, null, 2),
+                  text: JSON.stringify(
+                    {
+                      title: blueprint.title,
+                      modelUsed: artResult.modelUsed,
+                      artDirection: artResult.artDirection,
+                      decal: artResult.decal,
+                      hasIconArtwork: Boolean(artResult.iconDataUrl),
+                      hasBannerArtwork: Boolean(artResult.bannerDataUrl),
+                    },
+                    null,
+                    2
+                  ),
                 },
               ],
             },
@@ -295,40 +460,51 @@ export function createPlaydropMcpRouter(): Router {
           return;
         }
 
-        if (toolName === "generate_3d_game") {
+        if (toolName === "assemble_3d_game" || toolName === "generate_3d_game") {
           const genre = (["racer", "shooter", "platformer", "maze", "arena", "dodger"].includes(
             String(args.genre)
           )
             ? String(args.genre)
             : "racer") as GameGenre3D;
-          const lighting = ([
-            "golden-dusk",
-            "emerald-ruins",
-            "deep-orbital",
-            "alpine-twilight",
-          ].includes(String(args.lighting))
+
+          const stylePack = DESIGN_STYLE_PACKS.find((s) => s.id === String(args.stylePackId || ""));
+          const lighting = (["golden-dusk", "emerald-ruins", "deep-orbital", "alpine-twilight"].includes(
+            String(args.lighting)
+          )
             ? String(args.lighting)
-            : "golden-dusk") as LightingPresetId;
+            : stylePack?.lighting || "golden-dusk") as LightingPresetId;
+
           const concept = String(args.concept || "High-speed crimson cyber canyon").slice(0, 300);
           const mechanic = String(args.mechanic || "Precision drift & overdrive boost").slice(
             0,
             180
           );
+          const requestedAnims = Array.isArray(args.animationIds)
+            ? args.animationIds.map((x: unknown) => String(x)).slice(0, 6)
+            : [];
 
           const refGame = getShowcaseByGenre(genre);
           const blueprint: Game3DBlueprint = buildFallbackBlueprint({
             genre,
             concept,
             lighting,
-            creator: "PlayDrop Agent",
+            creator: "Player One Agent",
             mechanic,
           });
+          if (stylePack) {
+            blueprint.accentColor = stylePack.primaryColor;
+            blueprint.secondaryColor = stylePack.accentColor;
+          }
 
-          const prompt = `You are a Principal Three.js WebGL2 Game Architect for Player One × PlayDrop.
+          const customBlock = getCustomModulesPromptBlock();
+          const prompt = `You are a Principal Three.js + Anime.js WebGL2 Game Architect for Player One.
 Write a complete, self-contained 3D game script defining \`function createGame(ctx)\` for this blueprint:
 ${JSON.stringify(blueprint, null, 2)}
 
-${PLAYDROP_SDK_DOCS}
+${stylePack ? `SELECTED DESIGN STYLE PACK:\n${JSON.stringify(stylePack, null, 2)}\n` : ""}
+${requestedAnims.length > 0 ? `REQUESTED MOTION PRESETS: ${requestedAnims.join(", ")}\n` : ""}
+${PLAYER_ONE_SDK_SPEC}
+${customBlock}
 
 REFERENCE TEMPLATE (${refGame.blueprint.title}):
 \`\`\`javascript
@@ -352,18 +528,13 @@ Return ONLY valid JavaScript starting with \`function createGame(ctx) {\`.`;
             jsonrpc,
             id,
             result: {
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({ blueprint, source }, null, 2),
-                },
-              ],
+              content: [{ type: "text", text: JSON.stringify({ blueprint, source }, null, 2) }],
             },
           });
           return;
         }
 
-        if (toolName === "tweak_3d_game") {
+        if (toolName === "remix_3d_game" || toolName === "tweak_3d_game") {
           const currentSource = String(args.source || "");
           const instruction = String(args.instruction || "").slice(0, 400);
           if (!currentSource.includes("function createGame")) {
@@ -378,8 +549,8 @@ Return ONLY valid JavaScript starting with \`function createGame(ctx) {\`.`;
             return;
           }
 
-          const prompt = `You are a Principal Three.js WebGL2 Game Engineer for Player One × PlayDrop.
-Apply this conversational live edit to the 3D game below:
+          const prompt = `You are a Principal Three.js + Anime.js WebGL2 Game Engineer for Player One.
+Apply this live edit to the 3D game below:
 INSTRUCTION: "${instruction}"
 
 CURRENT SOURCE:
@@ -396,12 +567,7 @@ Return ONLY the updated JavaScript starting with \`function createGame(ctx) {\`.
             jsonrpc,
             id,
             result: {
-              content: [
-                {
-                  type: "text",
-                  text: updatedSource,
-                },
-              ],
+              content: [{ type: "text", text: updatedSource }],
             },
           });
           return;
@@ -412,7 +578,7 @@ Return ONLY the updated JavaScript starting with \`function createGame(ctx) {\`.
           id,
           error: {
             code: -32601,
-            message: `Unknown PlayDrop MCP tool: ${toolName}`,
+            message: `Unknown Player One MCP tool: ${toolName}`,
           },
         });
         return;
@@ -422,7 +588,7 @@ Return ONLY the updated JavaScript starting with \`function createGame(ctx) {\`.
           id,
           error: {
             code: -32000,
-            message: err instanceof Error ? err.message : "PlayDrop MCP tool execution failed",
+            message: err instanceof Error ? err.message : "Player One MCP tool execution failed",
           },
         });
         return;

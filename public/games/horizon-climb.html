@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Horizon Climb — Three.js r186 Flagship Sky Parkour</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #091322; font-family: 'Inter', system-ui, sans-serif; color: #f8fafc; touch-action: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; display: none; }
+  #hud.active { display: block; }
+  .top-bar { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
+  .pill { background: rgba(9,15,28,.72); border: 1px solid rgba(255,255,255,.15); backdrop-filter: blur(10px); border-radius: 12px; padding: 7px 14px; text-align: center; min-width: 82px; }
+  .pill span { display: block; font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: rgba(255,255,255,.55); font-weight: 700; }
+  .pill strong { font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; }
+  .hint { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); background: rgba(9,15,28,.7); border: 1px solid rgba(255,255,255,.14); padding: 6px 14px; border-radius: 99px; font-size: 11px; font-weight: 700; color: rgba(255,255,255,.8); letter-spacing: .06em; }
+  #touch { position: fixed; inset: 0; pointer-events: none; z-index: 12; display: none; }
+  #touch.visible { display: block; }
+  .joy { position: absolute; bottom: 26px; left: 20px; width: 112px; height: 112px; border-radius: 50%; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.22); pointer-events: auto; }
+  .knob { position: absolute; left: 36px; top: 36px; width: 40px; height: 40px; border-radius: 50%; background: rgba(255,255,255,.35); }
+  .act { position: absolute; bottom: 32px; right: 20px; display: flex; gap: 10px; pointer-events: auto; }
+  .abtn { width: 64px; height: 64px; border-radius: 50%; border: 1px solid rgba(255,255,255,.3); background: rgba(12,18,32,.78); color: #fff; font-weight: 900; font-size: 11px; letter-spacing: .08em; }
+  .abtn.jump { background: var(--accent, #38bdf8); color: #06101c; border-color: #fff; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="hud">
+  <div class="top-bar">
+    <div class="pill"><span>Altitude</span><strong id="hudAlt">0m</strong></div>
+    <div class="pill"><span>Rings</span><strong id="hudRings">0</strong></div>
+    <div class="pill"><span>Score</span><strong id="hudScore">0</strong></div>
+  </div>
+  <div class="hint">WASD / Arrows Move · SPACE Double Jump · SHIFT Air Dash</div>
+</div>
+<div id="touch">
+  <div class="joy" id="joy"><div class="knob" id="knob"></div></div>
+  <div class="act">
+    <button class="abtn" id="btnDash">DASH</button>
+    <button class="abtn jump" id="btnJump">JUMP</button>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const CFG = Object.assign({
+  skyTop: '#0b1e3d',
+  skyHorizon: '#4ea8de',
+  fogColor: '#3675a8',
+  platformColor: '#e2e8f0',
+  platformEdge: '#38bdf8',
+  accentColor: '#f59e0b',
+  heroColor: '#f8fafc',
+  gravity: 28,
+  jumpForce: 13.6,
+  dashForce: 19,
+  moveSpeed: 9.8,
+  cloudColor: '#ffffff',
+}, window.PLAYER_ONE_CONFIG || {});
+document.documentElement.style.setProperty('--accent', CFG.accentColor);
+
+// Audio
+const audio = { ctx: null, muted: false };
+function tone(f1, f2, dur, type = 'sine', vol = 0.14) {
+  if (audio.muted) return;
+  if (!audio.ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) audio.ctx = new AC(); }
+  if (!audio.ctx) return;
+  if (audio.ctx.state === 'suspended') audio.ctx.resume().catch(() => {});
+  const now = audio.ctx.currentTime;
+  const o = audio.ctx.createOscillator(), g = audio.ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f1, now); o.frequency.exponentialRampToValueAtTime(f2, now + dur);
+  g.gain.setValueAtTime(vol, now); g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  o.connect(g); g.connect(audio.ctx.destination);
+  o.start(now); o.stop(now + dur + 0.02);
+}
+
+// Renderer (Three.js r186)
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(CFG.fogColor);
+scene.fog = new THREE.FogExp2(CFG.fogColor, 0.0068);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+const env = new RoomEnvironment();
+scene.environment = pmrem.fromScene(env, 0.04).texture;
+scene.environmentIntensity = 0.65;
+env.dispose(); pmrem.dispose();
+
+const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.1, 350);
+
+// Sky dome (r186 colorspace + tonemapping)
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(240, 28, 16),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: { uTop: { value: new THREE.Color(CFG.skyTop) }, uHor: { value: new THREE.Color(CFG.skyHorizon) } },
+    vertexShader: `varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `uniform vec3 uTop, uHor; varying vec3 vP; void main(){
+      float h = clamp(vP.y * 0.55 + 0.45, 0.0, 1.0);
+      gl_FragColor = vec4(mix(uHor, uTop, pow(h, 0.85)), 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`
+  })
+);
+scene.add(sky);
+
+scene.add(new THREE.HemisphereLight('#ffffff', CFG.skyTop, 0.9));
+const sun = new THREE.DirectionalLight('#fff2d6', 2.2);
+sun.position.set(28, 65, 22);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -35; sun.shadow.camera.right = 35;
+sun.shadow.camera.top = 35; sun.shadow.camera.bottom = -35;
+sun.shadow.camera.near = 5; sun.shadow.camera.far = 160;
+scene.add(sun);
+
+// Instanced Volumetric Cloud Field
+const cloudGeo = new THREE.DodecahedronGeometry(1, 1);
+const cloudMat = new THREE.MeshStandardMaterial({ color: CFG.cloudColor, roughness: 0.95, metalness: 0, transparent: true, opacity: 0.86 });
+const cloudMesh = new THREE.InstancedMesh(cloudGeo, cloudMat, 90);
+const dummy = new THREE.Object3D();
+for (let i = 0; i < 90; i++) {
+  dummy.position.set((Math.random() - 0.5) * 160, -14 + Math.random() * 140, (Math.random() - 0.5) * 260 - 40);
+  dummy.scale.set(5 + Math.random() * 10, 2 + Math.random() * 3.5, 4 + Math.random() * 8);
+  dummy.rotation.y = Math.random() * 6.28;
+  dummy.updateMatrix();
+  cloudMesh.setMatrixAt(i, dummy.matrix);
+}
+scene.add(cloudMesh);
+
+// Hero Character
+const hero = new THREE.Group();
+const bodyMat = new THREE.MeshStandardMaterial({ color: CFG.heroColor, roughness: 0.25, metalness: 0.35 });
+const accentMat = new THREE.MeshStandardMaterial({ color: CFG.accentColor, emissive: CFG.accentColor, emissiveIntensity: 1.7, roughness: 0.2 });
+const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.58, 6, 12), bodyMat);
+torso.position.y = 0.88; torso.castShadow = true;
+const visor = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.32), accentMat);
+visor.position.set(0, 1.38, -0.18);
+const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 14, 14), bodyMat);
+head.position.y = 1.42; head.castShadow = true;
+const scarf = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.85), accentMat);
+scarf.position.set(0, 1.12, 0.45);
+hero.add(torso, head, visor, scarf);
+scene.add(hero);
+
+// Platforms & Collectibles
+const platforms = [];
+const rings = [];
+const platMat = new THREE.MeshStandardMaterial({ color: CFG.platformColor, roughness: 0.38, metalness: 0.25 });
+const edgeMat = new THREE.MeshStandardMaterial({ color: CFG.platformEdge, emissive: CFG.platformEdge, emissiveIntensity: 1.5, roughness: 0.2 });
+const ringMat = new THREE.MeshStandardMaterial({ color: CFG.accentColor, emissive: CFG.accentColor, emissiveIntensity: 2.0, roughness: 0.15, metalness: 0.8 });
+const ringGeo = new THREE.TorusGeometry(0.75, 0.13, 10, 22);
+
+let highestZ = 0, highestY = 0, platIndex = 0;
+
+function spawnPlatform(x, y, z, w, d, moving = false, boost = false) {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.75, d), platMat);
+  base.receiveShadow = true; base.castShadow = true;
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.14, d + 0.14), boost ? ringMat : edgeMat);
+  trim.position.y = 0.34;
+  const under = new THREE.Mesh(new THREE.ConeGeometry(Math.min(w, d) * 0.42, 1.6, 4), platMat);
+  under.rotation.x = Math.PI; under.rotation.y = Math.PI / 4; under.position.y = -1.15;
+  g.add(base, trim, under);
+  g.position.set(x, y, z);
+  scene.add(g);
+
+  const p = { group: g, baseX: x, y, z, w, d, moving, boost, phase: Math.random() * 6.28, amp: moving ? 2.8 + Math.random() * 2.2 : 0 };
+  platforms.push(p);
+
+  if (Math.random() < 0.72 && platIndex > 1) {
+    const r = new THREE.Mesh(ringGeo, ringMat);
+    r.position.set(x, y + 1.85, z);
+    scene.add(r);
+    rings.push({ mesh: r, collected: false, baseY: y + 1.85 });
+  }
+  platIndex++;
+}
+
+function generateAhead() {
+  while (platforms.length < 38) {
+    const gapZ = 5.4 + Math.random() * 3.8;
+    const stepY = 0.9 + Math.random() * 2.1;
+    const nextX = THREE.MathUtils.clamp((platforms.length ? platforms[platforms.length - 1].baseX : 0) + (Math.random() - 0.5) * 9.5, -13, 13);
+    highestZ -= gapZ;
+    highestY += stepY;
+    const w = Math.max(3.2, 5.8 - platIndex * 0.03) + Math.random() * 1.4;
+    const d = Math.max(3.2, 5.4 - platIndex * 0.025) + Math.random() * 1.4;
+    spawnPlatform(nextX, highestY, highestZ, w, d, platIndex > 4 && Math.random() < 0.35, platIndex > 3 && Math.random() < 0.22);
+  }
+}
+
+// Player Physics
+const st = {
+  pos: new THREE.Vector3(0, 1.2, 0),
+  vel: new THREE.Vector3(),
+  grounded: true,
+  coyote: 0,
+  jumpsLeft: 2,
+  dashCd: 0,
+  dashTimer: 0,
+  checkpoint: new THREE.Vector3(0, 1.5, 0),
+  rings: 0,
+  maxAlt: 0,
+  score: 0,
+  playing: false
+};
+const keys = {};
+const joy = { x: 0, y: 0 };
+const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+if (isTouch) document.getElementById('touch').classList.add('visible');
+
+const hudEl = document.getElementById('hud');
+const hudAlt = document.getElementById('hudAlt');
+const hudRings = document.getElementById('hudRings');
+const hudScore = document.getElementById('hudScore');
+
+function resetWorld(startNow) {
+  platforms.forEach(p => scene.remove(p.group)); platforms.length = 0;
+  rings.forEach(r => scene.remove(r.mesh)); rings.length = 0;
+  highestZ = 0; highestY = 0; platIndex = 0;
+  spawnPlatform(0, 0, 0, 7.5, 7.5, false, false);
+  generateAhead();
+  st.pos.set(0, 0.45, 0); st.vel.set(0, 0, 0);
+  st.checkpoint.set(0, 1.4, 0);
+  st.grounded = true; st.jumpsLeft = 2; st.dashCd = 0; st.dashTimer = 0;
+  st.rings = 0; st.maxAlt = 0; st.score = 0; st.playing = !!startNow;
+  hudEl.classList.toggle('active', st.playing);
+  syncHud();
+}
+
+function syncHud() {
+  hudAlt.textContent = `${Math.round(st.maxAlt)}m`;
+  hudRings.textContent = String(st.rings);
+  hudScore.textContent = String(st.score);
+  window.PlayerOne?.setScore?.(st.score);
+  window.PlayerOne?.setSpeed?.(Math.round(Math.hypot(st.vel.x, st.vel.z) * 14));
+}
+
+function doJump() {
+  if (!st.playing) return;
+  if (st.grounded || st.coyote > 0) {
+    st.vel.y = CFG.jumpForce; st.grounded = false; st.coyote = 0; st.jumpsLeft = 1;
+    tone(320, 620, 0.14, 'triangle', 0.15);
+  } else if (st.jumpsLeft > 0) {
+    st.vel.y = CFG.jumpForce * 0.94; st.jumpsLeft--;
+    tone(480, 920, 0.16, 'sine', 0.15);
+  }
+}
+function doDash() {
+  if (!st.playing || st.dashCd > 0) return;
+  st.dashCd = 0.85; st.dashTimer = 0.18;
+  const dx = (keys['KeyD']||keys['ArrowRight']?1:0) - (keys['KeyA']||keys['ArrowLeft']?1:0) + joy.x;
+  const dz = (keys['KeyS']||keys['ArrowDown']?1:0) - (keys['KeyW']||keys['ArrowUp']?1:0) + joy.y;
+  const len = Math.hypot(dx, dz);
+  const fx = len > 0.1 ? dx / len : 0;
+  const fz = len > 0.1 ? dz / len : -1;
+  st.vel.x = fx * CFG.dashForce; st.vel.z = fz * CFG.dashForce;
+  st.vel.y = Math.max(st.vel.y, 2.8);
+  tone(640, 260, 0.18, 'sawtooth', 0.11);
+}
+
+window.addEventListener('keydown', e => {
+  if (!keys[e.code]) {
+    if (e.code === 'Space') doJump();
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') doDash();
+  }
+  keys[e.code] = true;
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+const joyEl = document.getElementById('joy'), knob = document.getElementById('knob');
+let jId = null;
+joyEl.addEventListener('touchstart', e => { jId = e.changedTouches[0].identifier; }, { passive: true });
+window.addEventListener('touchmove', e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === jId) {
+      const r = joyEl.getBoundingClientRect();
+      const dx = (t.clientX - (r.left + r.width / 2)) / 42;
+      const dy = (t.clientY - (r.top + r.height / 2)) / 42;
+      const m = Math.hypot(dx, dy);
+      joy.x = m > 1 ? dx / m : dx; joy.y = m > 1 ? dy / m : dy;
+      knob.style.transform = `translate(${joy.x * 30}px, ${joy.y * 30}px)`;
+    }
+  }
+}, { passive: true });
+window.addEventListener('touchend', e => {
+  for (const t of e.changedTouches) if (t.identifier === jId) { jId = null; joy.x = 0; joy.y = 0; knob.style.transform = ''; }
+});
+document.getElementById('btnJump').addEventListener('touchstart', e => { e.preventDefault(); doJump(); });
+document.getElementById('btnDash').addEventListener('touchstart', e => { e.preventDefault(); doDash(); });
+
+window.PlayerOne?.onPlay?.(() => resetWorld(true));
+window.PlayerOne?.onRestart?.(() => resetWorld(true));
+window.PlayerOne?.onMute?.(m => { audio.muted = !!m; });
+
+resetWorld(!!window.PlayerOne?.isPlaying?.());
+
+const timer = new THREE.Timer();
+timer.connect(document);
+let tAcc = 0;
+
+renderer.setAnimationLoop((timestamp) => {
+  timer.update(timestamp);
+  const dt = Math.min(timer.getDelta(), 0.05);
+  tAcc += dt;
+
+  // Animate moving platforms & rings
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    if (p.moving) {
+      p.group.position.x = p.baseX + Math.sin(tAcc * 1.45 + p.phase) * p.amp;
+    }
+  }
+  for (let i = 0; i < rings.length; i++) {
+    const r = rings[i];
+    if (!r.collected) {
+      r.mesh.rotation.y += dt * 2.4;
+      r.mesh.position.y = r.baseY + Math.sin(tAcc * 3 + i) * 0.25;
+    }
+  }
+
+  if (!st.playing) {
+    camera.position.set(Math.sin(tAcc * 0.35) * 14, 10 + Math.sin(tAcc * 0.5) * 2, 12 - tAcc * 0.6 % 22);
+    camera.lookAt(0, 5, -18);
+    renderer.render(scene, camera);
+    return;
+  }
+
+  st.dashCd = Math.max(0, st.dashCd - dt);
+  st.dashTimer = Math.max(0, st.dashTimer - dt);
+  st.coyote = Math.max(0, st.coyote - dt);
+
+  if (st.dashTimer <= 0) {
+    const ix = (keys['KeyD']||keys['ArrowRight']?1:0) - (keys['KeyA']||keys['ArrowLeft']?1:0) + joy.x;
+    const iz = (keys['KeyS']||keys['ArrowDown']?1:0) - (keys['KeyW']||keys['ArrowUp']?1:0) + joy.y;
+    const len = Math.hypot(ix, iz);
+    const tx = len > 0.08 ? (ix / Math.max(1, len)) * CFG.moveSpeed : 0;
+    const tz = len > 0.08 ? (iz / Math.max(1, len)) * CFG.moveSpeed : 0;
+    const accel = st.grounded ? 15 : 8;
+    st.vel.x += (tx - st.vel.x) * Math.min(1, dt * accel);
+    st.vel.z += (tz - st.vel.z) * Math.min(1, dt * accel);
+  }
+  st.vel.y -= CFG.gravity * dt;
+
+  const prevY = st.pos.y;
+  st.pos.addScaledVector(st.vel, dt);
+  st.grounded = false;
+
+  // Platform landing check
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    const px = p.group.position.x;
+    const topY = p.y + 0.42;
+    if (
+      Math.abs(st.pos.x - px) <= p.w * 0.5 + 0.35 &&
+      Math.abs(st.pos.z - p.z) <= p.d * 0.5 + 0.35 &&
+      prevY >= topY - 0.35 && st.pos.y <= topY + 0.15 && st.vel.y <= 0
+    ) {
+      st.pos.y = topY;
+      if (p.boost) {
+        st.vel.y = CFG.jumpForce * 1.48;
+        st.jumpsLeft = 2;
+        tone(520, 1180, 0.22, 'sine', 0.16);
+      } else {
+        st.vel.y = 0;
+        st.grounded = true;
+        st.coyote = 0.14;
+        st.jumpsLeft = 2;
+      }
+      if (p.y + 1 > st.checkpoint.y) st.checkpoint.set(px, topY + 0.6, p.z);
+    }
+  }
+
+  // Ring collection
+  for (let i = 0; i < rings.length; i++) {
+    const r = rings[i];
+    if (!r.collected && r.mesh.position.distanceTo(st.pos) < 1.75) {
+      r.collected = true;
+      r.mesh.visible = false;
+      st.rings++;
+      st.score += 150;
+      tone(740, 1480, 0.16, 'sine', 0.14);
+      syncHud();
+    }
+  }
+
+  // Respawn at last checkpoint if fallen
+  if (st.pos.y < st.checkpoint.y - 16) {
+    st.pos.copy(st.checkpoint);
+    st.vel.set(0, 0, 0);
+    tone(220, 110, 0.24, 'sawtooth', 0.12);
+  }
+
+  // Altitude & streaming platforms
+  if (st.pos.y > st.maxAlt) {
+    const gain = st.pos.y - st.maxAlt;
+    st.maxAlt = st.pos.y;
+    st.score += Math.round(gain * 12);
+    syncHud();
+  }
+  if (platforms.length > 0 && st.pos.z < platforms[platforms.length - 10].z) {
+    const old = platforms.shift();
+    if (old) scene.remove(old.group);
+    generateAhead();
+  }
+
+  // Hero visual animation
+  hero.position.copy(st.pos);
+  if (Math.hypot(st.vel.x, st.vel.z) > 0.5) {
+    const targetRot = Math.atan2(st.vel.x, st.vel.z) + Math.PI;
+    hero.rotation.y = targetRot;
+  }
+  scarf.rotation.x = 0.25 + Math.sin(tAcc * 14) * 0.18 + Math.min(0.6, Math.abs(st.vel.y) * 0.04);
+
+  // Smooth third-person camera + sun follow
+  const camTargetX = st.pos.x * 0.72;
+  const camTargetY = st.pos.y + 5.2;
+  const camTargetZ = st.pos.z + 10.5;
+  camera.position.lerp(new THREE.Vector3(camTargetX, camTargetY, camTargetZ), Math.min(1, dt * 7.5));
+  camera.lookAt(st.pos.x, st.pos.y + 1.8, st.pos.z - 4.5);
+  sun.position.set(st.pos.x + 28, st.pos.y + 55, st.pos.z + 22);
+  sun.target.position.copy(st.pos);
+  sun.target.updateMatrixWorld();
+
+  renderer.render(scene, camera);
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

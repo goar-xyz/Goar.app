@@ -15,5 +15,5 @@
     "resolveJsonModule": true,
     "esModuleInterop": true
   },
-  "include": ["src/main.tsx", "src/App.tsx", "src/firebase.ts", "src/engine3d", "src/games3d", "src/studio", "src/components", "server.ts", "server/forgeApi.ts", "firebase-applet-config.json"]
+  "include": ["src/vite-env.d.ts", "src/main.tsx", "src/App.tsx", "src/firebase.ts", "src/engine3d", "src/games3d", "src/studio", "src/components", "server.ts", "server/forgeApi.ts", "server/moduleNormalizer.ts", "server/playdropMcp.ts", "firebase-applet-config.json"]
 }

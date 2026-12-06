@@ -1,6 +1,7 @@
 import { get as idbGet, set as idbSet } from "idb-keyval";
 import type { Game3DBlueprint, GameRecord } from "../engine3d/types";
 import { SHOWCASE_GAMES } from "../games3d";
+import { loadCachedNanoBananaCovers, type CachedNanoCover } from "./nanoBananaCache";
 
 const IDB_GAMES_KEY = "threeforge:custom-games";
 const IDB_SCORES_KEY = "threeforge:best-scores";
@@ -24,24 +25,64 @@ async function safeSet<T>(key: string, value: T): Promise<void> {
   }
 }
 
+function applyCachedCover(
+  g: GameRecord,
+  cached: CachedNanoCover | undefined
+): GameRecord {
+  if (!cached || (!cached.bannerDataUrl && !cached.iconDataUrl)) return g;
+  return {
+    ...g,
+    blueprint: {
+      ...g.blueprint,
+      decal: {
+        symbol: "turbo-wing",
+        pattern: "neon-grid",
+        frame: "squircle-metallic",
+        badgeText: g.blueprint.title.slice(0, 2).toUpperCase(),
+        primaryColor: g.blueprint.accentColor || "#ef4444",
+        accentColor: g.blueprint.secondaryColor || "#38bdf8",
+        glowIntensity: 0.9,
+        showFloorDecal: true,
+        showHoloBanners: true,
+        showHeroLivery: true,
+        ...g.blueprint.decal,
+        ...(cached.bannerDataUrl ? { artworkBannerUrl: cached.bannerDataUrl } : {}),
+        ...(cached.iconDataUrl ? { artworkIconUrl: cached.iconDataUrl } : {}),
+        ...(cached.modelUsed ? { artModel: cached.modelUsed } : {}),
+      },
+    },
+  };
+}
+
 export async function loadAllGames(): Promise<GameRecord[]> {
-  const [custom, scores] = await Promise.all([
+  const [custom, scores, nanoCovers] = await Promise.all([
     safeGet<GameRecord[]>(IDB_GAMES_KEY, []),
     safeGet<Record<string, number>>(IDB_SCORES_KEY, {}),
+    loadCachedNanoBananaCovers(),
   ]);
 
   const safeCustom = Array.isArray(custom) ? custom : [];
   const safeScores = scores && typeof scores === "object" ? scores : {};
 
-  const hydratedCustom = safeCustom.map((g) => ({
-    ...g,
-    bestScore: Math.max(g.bestScore || 0, safeScores[g.id] || 0),
-  }));
+  const hydratedCustom = safeCustom.map((g) =>
+    applyCachedCover(
+      {
+        ...g,
+        bestScore: Math.max(g.bestScore || 0, safeScores[g.id] || 0),
+      },
+      nanoCovers[g.id]
+    )
+  );
 
-  const hydratedShowcase = SHOWCASE_GAMES.map((g) => ({
-    ...g,
-    bestScore: Math.max(g.bestScore || 0, safeScores[g.id] || 0),
-  }));
+  const hydratedShowcase = SHOWCASE_GAMES.map((g) =>
+    applyCachedCover(
+      {
+        ...g,
+        bestScore: Math.max(g.bestScore || 0, safeScores[g.id] || 0),
+      },
+      nanoCovers[g.id]
+    )
+  );
 
   return [...hydratedCustom, ...hydratedShowcase];
 }

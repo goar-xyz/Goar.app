@@ -9,75 +9,10 @@ export interface ExportBundleOptions {
 }
 
 /**
- * Generates a ready-to-upload Playgama Bridge configuration file
- * (playgama-bridge-config.json) matching https://github.com/Playgama/bridge.
+ * Generates a first-party Player One game manifest (`player-one-manifest.json`)
+ * describing runtime capabilities, SDK hooks, art assets, and visibility.
  */
-export function buildPlaygamaBridgeConfig(blueprint: Game3DBlueprint): string {
-  const slug = blueprint.title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
-
-  return JSON.stringify(
-    {
-      gameId: slug || "threeforge-3d-game",
-      title: blueprint.title,
-      orientation: "any",
-      advertisement: {
-        minimumDelayBetweenInterstitial: 60,
-      },
-      platforms: {
-        playgama: { gameId: slug || "threeforge-3d-game" },
-        crazy_games: {},
-        poki: {},
-        yandex: {},
-        telegram: {},
-        vk: {},
-        msn: {},
-        game_distribution: {},
-      },
-    },
-    null,
-    2
-  );
-}
-
-/**
- * Generates a ready-to-submit Google GameSnacks manifest helper JSON
- * documenting required HTML5 SDK hooks for QA review.
- */
-export function buildGameSnacksManifest(blueprint: Game3DBlueprint): string {
-  return JSON.stringify(
-    {
-      name: blueprint.title,
-      short_name: blueprint.title.slice(0, 16),
-      description: blueprint.tagline,
-      sdk: "https://sdks.gamesnacks.com/developer/v2/index.js",
-      orientation: "any",
-      hooks: {
-        firstFrameReady: true,
-        ready: true,
-        onPause: true,
-        onResume: true,
-        audioSubscribe: true,
-        scoreUpdate: true,
-        gameOver: true,
-        levelComplete: true,
-        adBreakInterstitial: true,
-        adBreakRewarded: true,
-        storage: true,
-      },
-    },
-    null,
-    2
-  );
-}
-
-/**
- * Generates a PlayDrop Cloud & MCP manifest JSON (playdrop-manifest.json)
- * compatible with playdrop.ai and the playdrop-ai MCP plugin.
- */
-export function buildPlaydropManifest(
+export function buildPlayerOneManifest(
   blueprint: Game3DBlueprint,
   visibility: "public" | "unlisted" | "private" = "public"
 ): string {
@@ -88,22 +23,32 @@ export function buildPlaydropManifest(
 
   return JSON.stringify(
     {
-      dropId: slug || "player-one-drop",
+      schema: "player-one/manifest/v1",
+      gameId: slug || "player-one-game",
       title: blueprint.title,
       tagline: blueprint.tagline,
       genre: blueprint.genre,
       lighting: blueprint.lighting,
+      creator: blueprint.creator,
       visibility,
-      runtime: "threejs-r170-webgl2",
-      mcpServer: "https://mcp.playdrop.ai/mcp",
-      pluginSkill: "playdrop-ai/playdrop-plugin",
       entryPoint: "index.html",
+      runtime: {
+        engine: "player-one-webgl2",
+        threeVersion: "0.170.0",
+        sdkGlobal: "window.PlayerOneSDK",
+      },
       controls: blueprint.controlsSummary,
-      features: {
-        instantBrowserPlay: true,
-        challengeLinks: true,
-        conversationalIteration: true,
-        gdevelopBehaviors3D: true,
+      sdkHooks: {
+        ready: true,
+        sessionStart: true,
+        sessionEnd: true,
+        submitScore: true,
+        levelComplete: true,
+        onPause: true,
+        onResume: true,
+        onAudioChange: true,
+        requestBreak: true,
+        storage: true,
       },
     },
     null,
@@ -112,24 +57,23 @@ export function buildPlaydropManifest(
 }
 
 /**
- * Builds a complete, production-ready HTML5 Three.js distribution package
- * incorporating PlayDrop, Google GameSnacks Developer SDK, and/or Playgama Bridge SDK,
- * composite PBR prefabs, GPU HDR selective bloom, Web Audio SFX, pooled particles,
- * and mobile touch + desktop keyboard controls.
+ * Builds a complete, self-contained HTML5 Three.js production package powered by
+ * the first-party Player One SDK (`window.PlayerOneSDK`), PBR prefabs, HDR bloom,
+ * procedural Web Audio SFX, pooled particles, commercial start screen, and touch controls.
  */
 export function buildStandaloneHtml(
   blueprint: Game3DBlueprint,
   source: string,
   options: ExportBundleOptions = {
-    target: "dual",
+    target: "player-one-sdk",
     enableBloom: true,
-    interstitialOnReplay: true,
+    interstitialOnReplay: false,
     rewardedContinue: true,
   }
 ): string {
-  const target = options.target || "dual";
+  const target = options.target || "player-one-sdk";
   const enableBloom = options.enableBloom !== false;
-  const interstitialOnReplay = options.interstitialOnReplay !== false;
+  const interstitialOnReplay = Boolean(options.interstitialOnReplay);
   const rewardedContinue = options.rewardedContinue !== false;
 
   const safeTitle = blueprint.title.replace(/[<>&"]/g, "");
@@ -138,47 +82,44 @@ export function buildStandaloneHtml(
   const safeBlueprintJson = JSON.stringify(blueprint).replace(/</g, "\\u003c");
   const safePresetsJson = JSON.stringify(LIGHTING_PRESETS).replace(/</g, "\\u003c");
   const safeSource = source.replace(/<\/script>/gi, "<\\/script>");
+  const useSdkBridge = target === "player-one-sdk";
 
-  const sdkHeadTags: string[] = [];
-  if (target === "gamesnacks" || target === "dual") {
-    sdkHeadTags.push(
-      `  <!-- Google GameSnacks Developer SDK v2 (https://developers.google.com/gamesnacks) -->`,
-      `  <script src="https://sdks.gamesnacks.com/developer/v2/index.js" data-target-origin="https://gamesnacks.com" data-user-activity-metrics data-run-slotchange-callbacks data-game-center-monetized></script>`
-    );
-  }
-  if (target === "playgama" || target === "dual") {
-    sdkHeadTags.push(
-      `  <!-- Playgama Bridge Unified HTML5 SDK (https://github.com/Playgama/bridge) -->`,
-      `  <script src="https://bridge.playgama.com/v1/stable/playgama-bridge.js"></script>`
-    );
-  }
+  const coverBanner =
+    blueprint.decal?.artworkBannerUrl &&
+    blueprint.decal.artworkBannerUrl.startsWith("data:image/")
+      ? blueprint.decal.artworkBannerUrl
+      : "";
 
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>${safeTitle}</title>
-${sdkHeadTags.join("\n")}
+  <title>${safeTitle} · Player One</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #090b10; color: #f3f5f8; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; user-select: none; touch-action: none; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #07070a; color: #f3f5f8; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; user-select: none; touch-action: none; }
     canvas { display: block; width: 100%; height: 100%; }
-    #hud { position: fixed; top: max(14px, env(safe-area-inset-top)); left: 16px; z-index: 10; pointer-events: none; background: rgba(9, 11, 16, 0.82); border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 10px 14px; }
-    #hud h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
-    #hud p { font-size: 12px; color: rgba(243,245,248,0.78); margin-top: 4px; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    #toast { margin-top: 8px; display: none; background: rgba(15, 19, 28, 0.92); border: 1px solid rgba(245,158,11,0.45); color: #fde68a; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 600; }
-    #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(9,11,16,0.68); z-index: 20; padding: 16px; }
+    #hud { position: fixed; top: max(14px, env(safe-area-inset-top)); left: 16px; z-index: 10; pointer-events: none; background: rgba(9, 10, 14, 0.84); border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 10px 14px; }
+    #hud h1 { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
+    #hud p { font-size: 12px; color: rgba(243,245,248,0.8); margin-top: 4px; font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    #toast { margin-top: 8px; display: none; background: rgba(18, 12, 16, 0.94); border: 1px solid rgba(239,68,68,0.45); color: #fecaca; border-radius: 8px; padding: 5px 10px; font-size: 12px; font-weight: 600; }
+    #overlay { position: fixed; inset: 0; display: flex; align-items: flex-end; justify-content: flex-start; z-index: 20; padding: clamp(20px, 5vw, 56px); background: ${
+      coverBanner
+        ? `linear-gradient(180deg, rgba(7,7,10,0.25) 0%, rgba(7,7,10,0.68) 55%, rgba(7,7,10,0.96) 100%), url("${coverBanner}") center/cover no-repeat`
+        : `radial-gradient(circle at 50% 30%, rgba(239,68,68,0.16), rgba(7,7,10,0.92))`
+    }; }
     #overlay.hidden { display: none; }
-    .panel { background: #10141e; border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; padding: 26px 28px; max-width: 420px; width: 100%; text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,0.55); }
-    .panel h2 { font-size: 24px; font-weight: 700; margin-bottom: 8px; }
-    .panel p { font-size: 13px; color: rgba(243,245,248,0.74); margin-bottom: 18px; line-height: 1.5; }
-    .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
-    .btn { background: #f59e0b; color: #090b10; border: 0; border-radius: 8px; padding: 11px 22px; font-weight: 700; cursor: pointer; font-size: 14px; }
-    .btn.secondary { background: rgba(255,255,255,0.1); color: #f8fafc; border: 1px solid rgba(255,255,255,0.16); }
+    .panel { max-width: 520px; width: 100%; }
+    .panel h2 { font-size: clamp(28px, 5vw, 44px); font-weight: 900; letter-spacing: -0.03em; line-height: 1.05; margin-bottom: 10px; }
+    .panel p { font-size: 14px; color: rgba(243,245,248,0.82); margin-bottom: 20px; line-height: 1.5; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn { background: #ef4444; color: #ffffff; border: 0; border-radius: 12px; padding: 13px 26px; font-weight: 800; cursor: pointer; font-size: 14px; }
+    .btn:hover { background: #dc2626; }
+    .btn.secondary { background: rgba(255,255,255,0.12); color: #f8fafc; border: 1px solid rgba(255,255,255,0.18); }
     .btn.hidden { display: none; }
     #touch-pad { position: fixed; bottom: max(18px, env(safe-area-inset-bottom)); right: 16px; z-index: 15; display: none; gap: 10px; }
-    .tbtn { width: 58px; height: 58px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.24); background: rgba(15,20,30,0.75); color: #f8fafc; font-size: 11px; font-weight: 700; }
+    .tbtn { width: 58px; height: 58px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.24); background: rgba(15,20,30,0.78); color: #f8fafc; font-size: 11px; font-weight: 700; }
     @media (pointer: coarse) { #touch-pad.active { display: flex; } }
   </style>
   <script type="importmap">
@@ -202,7 +143,7 @@ ${sdkHeadTags.join("\n")}
       <p id="ov-desc">${safeTagline}<br/><br/>${safeControls}</p>
       <div class="actions">
         <button class="btn" id="play-btn">Play Now</button>
-        <button class="btn secondary hidden" id="continue-btn">Continue (Rewarded)</button>
+        <button class="btn secondary hidden" id="continue-btn">Second Wind</button>
       </div>
     </div>
   </div>
@@ -223,6 +164,7 @@ ${sdkHeadTags.join("\n")}
     const ENABLE_BLOOM = ${enableBloom ? "true" : "false"};
     const INTERSTITIAL_ON_REPLAY = ${interstitialOnReplay ? "true" : "false"};
     const REWARDED_CONTINUE = ${rewardedContinue ? "true" : "false"};
+    const USE_PLAYER_ONE_SDK = ${useSdkBridge ? "true" : "false"};
 
     const isSoftwareGl = (() => {
       try {
@@ -261,7 +203,7 @@ ${sdkHeadTags.join("\n")}
       composer.addPass(new OutputPass());
     }
 
-    // Web Audio procedural synth
+    // Procedural Web Audio synth
     let audioCtx = null, muted = false;
     const ensureAudio = () => {
       if (muted) return null;
@@ -300,126 +242,65 @@ ${sdkHeadTags.join("\n")}
       osc.start(now); osc.stop(now + dur + 0.02);
     };
 
-    // Unified Google GameSnacks + Playgama Bridge Distribution SDK
+    // First-Party Player One SDK Runtime Bridge
     let paused = false;
     let mode = "attract";
     let score = 0, best = 0, lives = 3, wave = 1, runsPlayed = 0, usedContinue = false, hitStopSec = 0;
 
     const platform = {
-      provider: "standalone",
+      provider: USE_PLAYER_ONE_SDK && window.PlayerOneSDK ? "player-one" : "sandbox",
       async init() {
-        if (window.GameSnacks && (window.GameSnacks.game || window.GameSnacks.score)) {
-          this.provider = "gamesnacks";
-          if (window.GameSnacks.audio?.subscribe) {
-            window.GameSnacks.audio.subscribe((en) => { muted = !en; });
-            if (typeof window.GameSnacks.audio.isEnabled === "boolean") muted = !window.GameSnacks.audio.isEnabled;
-          }
-          window.GameSnacks.game?.onPause?.(() => { paused = true; });
-          window.GameSnacks.game?.onResume?.(() => { paused = false; clock.getDelta(); });
-        } else if (window.bridge && typeof window.bridge.initialize === "function") {
-          this.provider = "playgama";
-          try {
-            await window.bridge.initialize();
-            window.bridge.game?.on?.("visibility_state_changed", (st) => {
-              paused = st === "hidden";
-              muted = st === "hidden";
-              if (!paused) clock.getDelta();
-            });
-          } catch {}
+        const sdk = USE_PLAYER_ONE_SDK ? window.PlayerOneSDK : null;
+        if (sdk) {
+          this.provider = "player-one";
+          sdk.onAudioChange?.((en) => { muted = !en; });
+          if (typeof sdk.audioEnabled === "boolean") muted = !sdk.audioEnabled;
+          sdk.onPause?.(() => { paused = true; });
+          sdk.onResume?.(() => { paused = false; clock.getDelta(); });
         }
         const saved = await this.loadData("best");
         if (saved) { best = Math.max(best, parseInt(saved, 10) || 0); updateStats(); }
       },
-      firstFrameReady() {
-        window.GameSnacks?.game?.firstFrameReady?.();
-        window.GameSnacks?.game?.ready?.();
-        window.bridge?.platform?.sendMessage?.("game_ready");
-      },
-      gameplayStart() { window.bridge?.platform?.sendMessage?.("gameplay_started"); },
-      gameplayStop() { window.bridge?.platform?.sendMessage?.("gameplay_stopped"); },
+      firstFrameReady() { if (USE_PLAYER_ONE_SDK) window.PlayerOneSDK?.ready?.(); },
+      gameplayStart() { if (USE_PLAYER_ONE_SDK) window.PlayerOneSDK?.sessionStart?.(); },
+      gameplayStop() { if (USE_PLAYER_ONE_SDK) window.PlayerOneSDK?.sessionEnd?.(); },
       sendScore(s) {
         const clean = Math.floor(s);
-        window.GameSnacks?.score?.update?.(clean);
-        if (window.bridge?.leaderboard?.isSupported) {
-          window.bridge.leaderboard.setScore?.({ score: clean }).catch?.(() => {});
-        }
+        if (USE_PLAYER_ONE_SDK) window.PlayerOneSDK?.submitScore?.(clean);
       },
-      levelComplete(lv) { window.GameSnacks?.game?.levelComplete?.(lv); },
+      levelComplete(lv) { if (USE_PLAYER_ONE_SDK) window.PlayerOneSDK?.levelComplete?.(lv); },
       gameOver(s) {
         this.sendScore(s);
         this.saveData("best", String(Math.max(best, s)));
-        window.GameSnacks?.game?.gameOver?.();
-        this.gameplayStop();
+        if (USE_PLAYER_ONE_SDK) window.PlayerOneSDK?.sessionEnd?.(s);
       },
-      showInterstitial(name = "between-runs") {
-        if (this.provider === "gamesnacks" && window.GameSnacks?.ad?.break) {
-          return new Promise((res) => window.GameSnacks.ad.break({
-            type: "next", name,
-            beforeAd: () => { paused = true; muted = true; },
-            afterAd: () => { muted = !(window.GameSnacks.audio?.isEnabled ?? true); paused = false; clock.getDelta(); },
-            adBreakDone: () => res(true),
-          }));
+      async showInterstitial(name = "between-runs") {
+        if (USE_PLAYER_ONE_SDK && window.PlayerOneSDK?.requestBreak) {
+          paused = true; muted = true;
+          try { return Boolean(await window.PlayerOneSDK.requestBreak({ kind: "interstitial", placement: name })); }
+          finally { muted = false; paused = false; clock.getDelta(); }
         }
-        if (this.provider === "playgama" && window.bridge?.advertisement?.showInterstitial) {
-          return new Promise((res) => {
-            const onSt = (st) => {
-              if (st === "opened") { paused = true; muted = true; }
-              else if (st === "closed" || st === "failed") {
-                window.bridge.advertisement.off?.("interstitial_state_changed", onSt);
-                muted = false; paused = false; clock.getDelta(); res(st === "closed");
-              }
-            };
-            window.bridge.advertisement.on?.("interstitial_state_changed", onSt);
-            window.bridge.advertisement.showInterstitial();
-          });
-        }
-        return Promise.resolve(false);
+        return false;
       },
-      showRewarded(name = "second-wind") {
-        if (this.provider === "gamesnacks" && window.GameSnacks?.ad?.break) {
-          return new Promise((res) => {
-            let granted = false;
-            window.GameSnacks.ad.break({
-              type: "reward", name,
-              beforeAd: () => { paused = true; muted = true; },
-              beforeReward: (fn) => fn(),
-              adViewed: () => { granted = true; },
-              adDismissed: () => { granted = false; },
-              afterAd: () => { muted = !(window.GameSnacks.audio?.isEnabled ?? true); paused = false; clock.getDelta(); },
-              adBreakDone: () => res(granted),
-            });
-          });
+      async showRewarded(name = "second-wind") {
+        if (USE_PLAYER_ONE_SDK && window.PlayerOneSDK?.requestBreak) {
+          paused = true; muted = true;
+          try { return Boolean(await window.PlayerOneSDK.requestBreak({ kind: "rewarded", placement: name })); }
+          finally { muted = false; paused = false; clock.getDelta(); }
         }
-        if (this.provider === "playgama" && window.bridge?.advertisement?.showRewarded) {
-          return new Promise((res) => {
-            let granted = false;
-            const onSt = (st) => {
-              if (st === "opened") { paused = true; muted = true; }
-              else if (st === "rewarded") granted = true;
-              else if (st === "closed" || st === "failed") {
-                window.bridge.advertisement.off?.("rewarded_state_changed", onSt);
-                muted = false; paused = false; clock.getDelta(); res(granted);
-              }
-            };
-            window.bridge.advertisement.on?.("rewarded_state_changed", onSt);
-            window.bridge.advertisement.showRewarded();
-          });
-        }
-        return Promise.resolve(true);
+        return true;
       },
       async saveData(k, v) {
-        const key = "tf_" + blueprint.title.toLowerCase().replace(/[^a-z0-9]/g, "") + "_" + k;
+        const key = "p1_" + blueprint.title.toLowerCase().replace(/[^a-z0-9]/g, "") + "_" + k;
         try {
-          if (window.GameSnacks?.storage?.setItem) return window.GameSnacks.storage.setItem(key, v);
-          if (window.bridge?.storage?.set) return await window.bridge.storage.set(key, v);
+          if (USE_PLAYER_ONE_SDK && window.PlayerOneSDK?.storage?.set) return await window.PlayerOneSDK.storage.set(key, v);
           localStorage.setItem(key, v);
         } catch {}
       },
       async loadData(k) {
-        const key = "tf_" + blueprint.title.toLowerCase().replace(/[^a-z0-9]/g, "") + "_" + k;
+        const key = "p1_" + blueprint.title.toLowerCase().replace(/[^a-z0-9]/g, "") + "_" + k;
         try {
-          if (window.GameSnacks?.storage?.getItem) return window.GameSnacks.storage.getItem(key);
-          if (window.bridge?.storage?.get) return await window.bridge.storage.get(key);
+          if (USE_PLAYER_ONE_SDK && window.PlayerOneSDK?.storage?.get) return await window.PlayerOneSDK.storage.get(key);
           return localStorage.getItem(key);
         } catch { return null; }
       },
@@ -447,7 +328,6 @@ ${sdkHeadTags.join("\n")}
       return t;
     };
 
-    // Pooled GPU particles
     const MAX_P = 140;
     const pMesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.16, 0), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_P);
     pMesh.frustumCulled = false;
@@ -670,7 +550,6 @@ ${sdkHeadTags.join("\n")}
     window.addEventListener("keydown", e => { const k=e.key.toLowerCase(); if(k==="a"||k==="arrowleft")input.left=true; if(k==="d"||k==="arrowright")input.right=true; if(k==="w"||k==="arrowup")input.up=true; if(k==="s"||k==="arrowdown")input.down=true; if(k===" "||k==="z"){if(!input.action)input.actionPressed=true;input.action=true;} if(k==="shift"||k==="x"||k==="e"){if(!input.special)input.specialPressed=true;input.special=true;} });
     window.addEventListener("keyup", e => { const k=e.key.toLowerCase(); if(k==="a"||k==="arrowleft")input.left=false; if(k==="d"||k==="arrowright")input.right=false; if(k==="w"||k==="arrowup")input.up=false; if(k==="s"||k==="arrowdown")input.down=false; if(k===" "||k==="z")input.action=false; if(k==="shift"||k==="x"||k==="e")input.special=false; });
 
-    // Mobile touch drag steering & action buttons
     let touchOrigin = null;
     renderer.domElement.addEventListener("pointerdown", e => {
       input.pointerDown = true;

@@ -1,26 +1,31 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./index.css";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "./firebase";
 import { ThreeGameHost } from "./engine3d/ThreeGameHost";
 import { proceduralAudio } from "./engine3d/proceduralAudio";
-import { platformSdk, type SimulatedAdState } from "./engine3d/platformSdk";
+import { platformSdk } from "./engine3d/platformSdk";
 import {
-  DEFAULT_STUDIO_TUNING,
+  isHtmlGameSource,
+  resolveHtmlGameSource,
+  verifyHtmlGameSource,
+  type GoarPlayerContext,
+  type GoarSavePayload,
+} from "./engine3d/cdnLibraryRegistry";
+import {
   type CameraMode,
   type GameDecalConfig,
   type GameRecord,
   type HudSnapshot,
-  type PlatformSdkCompliance,
-  type PlatformSdkEvent,
   type PlayMode,
-  type StudioTuningState,
 } from "./engine3d/types";
-import { embedDecalInSource } from "./engine3d/decalSystem";
+import {
+  embedDecalInSource,
+  synthesizeBrandFromPrompt,
+} from "./engine3d/decalSystem";
 import {
   SHOWCASE_GAMES,
   buildFallbackBlueprint,
-  getShowcaseByGenre,
 } from "./games3d";
 import {
   deleteCustomGame,
@@ -33,12 +38,14 @@ import {
   requestGameBuild,
   requestGameRepair,
   requestGameTweak,
+  requestNanoBananaArt,
 } from "./studio/forgeClient";
 import {
   checkUserLikedGame,
   ensureUserProfile,
   fetchPublishedGameById,
   getShowcaseFeedGames,
+  isOfficialShowcaseId,
   publishGameToFeed,
   recordPublishedGameScore,
   signInCreatorWithGoogle,
@@ -46,23 +53,39 @@ import {
   subscribePublishedGamesFeed,
   toggleLikeOnPublishedGame,
   type CreatorProfile,
-  type PlayDropVisibility,
+  type GameVisibility,
   type SocialFeedGame,
 } from "./studio/socialFeed";
 import { TopBar, type StudioDrawerTab } from "./components/TopBar";
 import { GameHud, type PlayDropChallengeTarget } from "./components/GameHud";
 import { BottomDock, type GameVersionSnapshot } from "./components/BottomDock";
 import {
-  ForgeDrawer,
+  CreateDrawer,
   type BuildProgressState,
-  type ForgeFormValues,
-} from "./components/ForgeDrawer";
+  type CreateEngineMode,
+} from "./components/CreateDrawer";
 import { LibraryDrawer } from "./components/LibraryDrawer";
-import { CodeDrawer } from "./components/CodeDrawer";
-import { PublishDrawer } from "./components/PublishDrawer";
-import { SocialDrawer } from "./components/SocialDrawer";
-import { StudioInspector } from "./components/StudioInspector";
-import { DecalStudioDrawer } from "./components/DecalStudioDrawer";
+import { SocialDrawer, type SocialSection } from "./components/SocialDrawer";
+import {
+  SandboxGameViewport,
+  type SandboxHudPatch,
+  type SandboxViewportHandle,
+} from "./components/SandboxGameViewport";
+import { MobileGameControls } from "./components/MobileGameControls";
+import { GoarTagModal } from "./components/GoarTagModal";
+import {
+  OFFICIAL_GOAR_EVENTS,
+  joinOrSubmitEventScore,
+  subscribeMultiplayerEvents,
+  type MultiplayerEvent,
+} from "./studio/multiplayerEvents";
+import {
+  loadGuestGameSave,
+  saveGuestGameSave,
+  subscribeUserGameSaves,
+  syncGameProgressToCloud,
+  type CloudGameSave,
+} from "./studio/goarTagCloud";
 
 const INITIAL_HUD: HudSnapshot = {
   score: 0,
@@ -106,7 +129,7 @@ class SocialErrorBoundary extends React.Component<
       return (
         <div className="w-screen h-screen flex items-center justify-center bg-[#070709] text-white p-6">
           <div className="max-w-md w-full rounded-3xl border border-white/12 p-6 bg-[#111116] text-center space-y-4">
-            <h1 className="font-display text-xl font-bold">Player One Notice</h1>
+            <h1 className="font-display text-xl font-bold">goar.app Notice</h1>
             <p className="text-xs text-zinc-400 break-words font-mono">
               {this.state.errorMsg}
             </p>
@@ -128,10 +151,20 @@ class SocialErrorBoundary extends React.Component<
 export default function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<ThreeGameHost | null>(null);
+  const sandboxRef = useRef<SandboxViewportHandle | null>(null);
   const buildAbortRef = useRef<AbortController | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const activeGameIdRef = useRef<string>(SHOWCASE_GAMES[0].id);
+  const activeGameTitleRef = useRef<string>(SHOWCASE_GAMES[0].blueprint.title);
   const currentUserRef = useRef<CreatorProfile | null>(null);
+  const cloudSavesRef = useRef<Record<string, CloudGameSave>>({});
   const wheelCooldownRef = useRef<number>(0);
+  const swipeFeedRef = useRef<(delta: number) => void>(() => {});
+  const isSandboxGameRef = useRef<boolean>(false);
+  const nextHudScoreSnapshot = useRef(0);
+  const hudWaveSnapshotRef = useRef(1);
+  const runStartedAtRef = useRef<number>(0);
+  const activeEventRef = useRef<MultiplayerEvent | null>(null);
 
   const [games, setGames] = useState<GameRecord[]>(SHOWCASE_GAMES);
   const [feedGames, setFeedGames] = useState<SocialFeedGame[]>(() =>
@@ -143,6 +176,9 @@ export default function App() {
   );
 
   const [currentUser, setCurrentUser] = useState<CreatorProfile | null>(null);
+  const [goarTagOpen, setGoarTagOpen] = useState(false);
+  const [cloudSaves, setCloudSaves] = useState<Record<string, CloudGameSave>>({});
+  const [guestSaveTick, setGuestSaveTick] = useState(0);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [isPublishingFeed, setIsPublishingFeed] = useState(false);
 
@@ -150,12 +186,17 @@ export default function App() {
   const [mode, setMode] = useState<PlayMode>("attract");
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [bloomSupported, setBloomSupported] = useState(false);
   const [bloomEnabled, setBloomEnabled] = useState(true);
   const [cameraMode, setCameraMode] = useState<CameraMode>("follow");
 
-  // Always start directly on the TikTok 3D Game Feed ("none")
+  // Always start directly on the Game Feed ("none")
   const [activeDrawer, setActiveDrawer] = useState<StudioDrawerTab>("none");
+  const [socialInitialSection, setSocialInitialSection] =
+    useState<SocialSection>("events");
+  const [multiplayerEvents, setMultiplayerEvents] = useState<MultiplayerEvent[]>(
+    OFFICIAL_GOAR_EVENTS
+  );
+  const [activeEvent, setActiveEvent] = useState<MultiplayerEvent | null>(null);
 
   const [challengeTarget] = useState<PlayDropChallengeTarget | null>(() => {
     if (typeof window !== "undefined") {
@@ -172,31 +213,16 @@ export default function App() {
     Record<string, GameVersionSnapshot[]>
   >({});
 
-  const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [studioTuning, setStudioTuning] = useState<StudioTuningState>(() => ({
-    ...DEFAULT_STUDIO_TUNING,
-    rules: { ...DEFAULT_STUDIO_TUNING.rules },
-  }));
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
-
-  const [sdkCompliance, setSdkCompliance] = useState<PlatformSdkCompliance>(() =>
-    platformSdk.getCompliance()
-  );
-  const [sdkEvents, setSdkEvents] = useState<PlatformSdkEvent[]>(() =>
-    platformSdk.getEvents()
-  );
-  const [simulatedAd, setSimulatedAd] = useState<SimulatedAdState | null>(null);
+  const [isRepairingRuntime, setIsRepairingRuntime] = useState(false);
 
   const [isTweaking, setIsTweaking] = useState(false);
   const [tweakError, setTweakError] = useState<string | null>(null);
 
-  const [forgeDefaults, setForgeDefaults] = useState<ForgeFormValues>({
-    genre: "racer",
-    concept: "",
-    lighting: "golden-dusk",
-    creator: "Player One",
-    mechanic: "",
-  });
+  // Create Studio state
+  const [promptMode, setPromptMode] = useState<"create" | "remix">("create");
+  const [promptDraft, setPromptDraft] = useState("");
+  const [engineMode, setEngineMode] = useState<CreateEngineMode>("auto");
 
   const [buildProgress, setBuildProgress] = useState<BuildProgressState>({
     active: false,
@@ -205,22 +231,38 @@ export default function App() {
     error: null,
   });
 
+  const isSandboxGame = isHtmlGameSource(activeGame.source);
+
+  useEffect(() => {
+    isSandboxGameRef.current = isSandboxGame;
+  }, [isSandboxGame]);
+
+  useEffect(() => {
+    activeGameTitleRef.current = activeGame.blueprint.title;
+  }, [activeGame.blueprint.title]);
+
+  useEffect(() => {
+    nextHudScoreSnapshot.current = hud.score;
+    hudWaveSnapshotRef.current = hud.wave;
+  }, [hud.score, hud.wave]);
+
+  useEffect(() => {
+    cloudSavesRef.current = cloudSaves;
+  }, [cloudSaves]);
+
   // Track Firebase Auth state & auto-sync CreatorProfile
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       if (!user) {
         currentUserRef.current = null;
         setCurrentUser(null);
+        setCloudSaves({});
         return;
       }
       try {
         const profile = await ensureUserProfile(user);
         currentUserRef.current = profile;
         setCurrentUser(profile);
-        setForgeDefaults((prev) => ({
-          ...prev,
-          creator: profile.displayName,
-        }));
       } catch (err) {
         console.warn("Profile sync notice:", err);
       }
@@ -228,20 +270,92 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Apply Live No-Code Tuning to the active ThreeGameHost
+  // Subscribe live to all per-game cloud saves under `/users/{uid}/game_saves`
   useEffect(() => {
-    hostRef.current?.applyTuning(studioTuning);
-  }, [studioTuning]);
+    if (!currentUser?.uid) {
+      setCloudSaves({});
+      return;
+    }
+    return subscribeUserGameSaves(currentUser.uid, setCloudSaves);
+  }, [currentUser?.uid]);
+
+  // Hydrate HUD best score from cloud save whenever active game or cloudSaves updates
+  useEffect(() => {
+    const cloudBest = cloudSaves[activeGame.id]?.bestScore || 0;
+    const guestBest = !currentUser ? loadGuestGameSave(activeGame.id)?.bestScore || 0 : 0;
+    const topBest = Math.max(activeGame.bestScore || 0, cloudBest, guestBest);
+    if (topBest > 0) {
+      setHud((prev) => (topBest > prev.best ? { ...prev, best: topBest } : prev));
+    }
+  }, [activeGame.id, activeGame.bestScore, cloudSaves, currentUser, guestSaveTick]);
+
+  // Memoized GoarSDK player identity & active game cloud save payload
+  const activeGoarPlayer = useMemo<GoarPlayerContext>(() => {
+    if (!currentUser) {
+      return {
+        signedIn: false,
+        uid: null,
+        goarTag: "guest",
+        displayName: "Guest",
+        avatarColor: "#ef4444",
+      };
+    }
+    return {
+      signedIn: true,
+      uid: currentUser.uid,
+      goarTag: currentUser.goarTag || currentUser.handle || "player",
+      displayName: currentUser.displayName,
+      avatarColor: currentUser.avatarColor,
+    };
+  }, [currentUser]);
+
+  const activeCloudSave = useMemo<GoarSavePayload>(() => {
+    const sourceSave = currentUser
+      ? cloudSaves[activeGame.id] || null
+      : loadGuestGameSave(activeGame.id);
+    return {
+      bestScore: Math.max(activeGame.bestScore || 0, sourceSave?.bestScore || 0),
+      lastScore: sourceSave?.lastScore || 0,
+      bestWave: sourceSave?.bestWave || 1,
+      playsCount: sourceSave?.playsCount || 0,
+      achievements: sourceSave?.achievements || [],
+      data: sourceSave?.saveData || {},
+    };
+  }, [activeGame.id, activeGame.bestScore, cloudSaves, currentUser, guestSaveTick]);
+
+  // Subscribe to live Multiplayer Events & Prizes from Firestore
+  useEffect(() => {
+    return subscribeMultiplayerEvents(setMultiplayerEvents);
+  }, []);
 
   const mountGameInHost = useCallback((record: GameRecord, startMode: PlayMode) => {
-    const host = hostRef.current;
-    if (!host) return;
     activeGameIdRef.current = record.id;
+    activeGameTitleRef.current = record.blueprint.title;
     setActiveGame(record);
     setRuntimeError(null);
     setPaused(false);
+
+    const cloudBest = cloudSavesRef.current[record.id]?.bestScore || 0;
+    const guestBest = !currentUserRef.current
+      ? loadGuestGameSave(record.id)?.bestScore || 0
+      : 0;
+    const effectiveBest = Math.max(record.bestScore || 0, cloudBest, guestBest);
+
+    if (isHtmlGameSource(record.source)) {
+      // Pause underlying ThreeGameHost while the custom CDN HTML5 game runs in SandboxGameViewport
+      hostRef.current?.setPaused(true);
+      setMode(startMode);
+      setHud({
+        ...INITIAL_HUD,
+        best: effectiveBest,
+      });
+      return;
+    }
+
+    const host = hostRef.current;
+    if (!host) return;
     const res = host.loadGame(record.source, record.blueprint, {
-      bestScore: record.bestScore,
+      bestScore: effectiveBest,
       startMode,
     });
     if (!res.ok) {
@@ -257,7 +371,7 @@ export default function App() {
     [mountGameInHost]
   );
 
-  // Subscribe to the live Firestore community game feed + support direct PlayDrop links (?drop=<id> / ?game=<id>)
+  // Subscribe to the live Firestore community game feed + support direct links (?drop=<id> / ?game=<id>)
   useEffect(() => {
     const unsub = subscribePublishedGamesFeed((liveFeed) => {
       setFeedGames(liveFeed);
@@ -293,33 +407,29 @@ export default function App() {
       .catch(() => {});
   }, [currentUser, activeFeedGame.id, activeFeedGame.isShowcase]);
 
-  // Initialize unified GameSnacks + Playgama Bridge SDK and WebGL ThreeGameHost once
+  // Initialize platform SDK & WebGL ThreeGameHost once
   useEffect(() => {
     platformSdk.setListeners({
       onPauseRequested: () => {
-        hostRef.current?.setPaused(true);
+        if (isSandboxGameRef.current) {
+          sandboxRef.current?.setPaused(true);
+        } else {
+          hostRef.current?.setPaused(true);
+        }
         setPaused(true);
       },
       onResumeRequested: () => {
-        hostRef.current?.setPaused(false);
+        if (isSandboxGameRef.current) {
+          sandboxRef.current?.setPaused(false);
+        } else {
+          hostRef.current?.setPaused(false);
+        }
         setPaused(false);
       },
       onAudioEnabledChanged: (enabled) => {
         proceduralAudio.setMuted(!enabled);
+        sandboxRef.current?.setMuted(!enabled);
         setMuted(!enabled);
-      },
-      onStateChanged: (nextCompliance, nextEvents) => {
-        setSdkCompliance(nextCompliance);
-        setSdkEvents(nextEvents);
-      },
-      onSimulatedAdChanged: (ad) => {
-        setSimulatedAd(ad);
-        if (ad?.active) {
-          proceduralAudio.setMuted(true);
-        } else {
-          proceduralAudio.setMuted(false);
-          setMuted(false);
-        }
       },
     });
     void platformSdk.init();
@@ -329,6 +439,7 @@ export default function App() {
 
     const host = new ThreeGameHost(el, {
       onHudUpdate: (nextHud) => {
+        if (isSandboxGameRef.current) return;
         setHud(nextHud);
         if (nextHud.score > 0 && nextHud.score >= nextHud.best) {
           const gid = activeGameIdRef.current;
@@ -336,27 +447,68 @@ export default function App() {
         }
       },
       onModeChange: (nextMode) => {
+        if (isSandboxGameRef.current) return;
         setMode(nextMode);
         if (nextMode === "gameover") {
           void loadAllGames().then(setGames);
           const gid = activeGameIdRef.current;
+          const gTitle = activeGameTitleRef.current;
           const user = currentUserRef.current;
-          if (user && !gid.startsWith("showcase-")) {
+          const runScore = host.getActiveBlueprint() ? nextHudScoreSnapshot.current : 0;
+          const runWave = hudWaveSnapshotRef.current;
+          const elapsedSec = runStartedAtRef.current
+            ? Math.max(1, Math.round((Date.now() - runStartedAtRef.current) / 1000))
+            : 0;
+          if (user) {
+            void syncGameProgressToCloud({
+              player: user,
+              gameId: gid,
+              gameTitle: gTitle,
+              score: runScore,
+              wave: runWave,
+              incrementPlay: true,
+              addedPlaySeconds: elapsedSec,
+            }).catch(() => {});
+          } else {
+            saveGuestGameSave(gid, gTitle, {
+              score: runScore,
+              wave: runWave,
+              incrementPlay: true,
+            });
+            setGuestSaveTick((t) => t + 1);
+          }
+          if (user && !isOfficialShowcaseId(gid)) {
             void recordPublishedGameScore({
               gameId: gid,
-              score: host.getActiveBlueprint() ? nextHudScoreSnapshot.current : 0,
-              holderName: user.displayName,
+              score: runScore,
+              holderName: user.goarTag ? `@${user.goarTag}` : user.displayName,
               incrementPlay: true,
+            }).catch(() => {});
+          }
+          if (
+            user &&
+            activeEventRef.current &&
+            activeEventRef.current.gameId === gid &&
+            runScore > 0
+          ) {
+            void joinOrSubmitEventScore({
+              event: activeEventRef.current,
+              player: user,
+              score: runScore,
             }).catch(() => {});
           }
         }
       },
+      onSwipeFeed: (delta) => {
+        swipeFeedRef.current(delta);
+      },
       onError: (msg) => {
-        setRuntimeError(msg);
+        if (!isSandboxGameRef.current) {
+          setRuntimeError(msg);
+        }
       },
     });
     hostRef.current = host;
-    setBloomSupported(host.isBloomSupported());
     setBloomEnabled(host.isBloomEnabled());
 
     void loadAllGames().then((loaded) => {
@@ -364,13 +516,22 @@ export default function App() {
       const initial = loaded[0] || SHOWCASE_GAMES[0];
       activeGameIdRef.current = initial.id;
       setActiveGame(initial);
-      host.loadGame(initial.source, initial.blueprint, {
-        bestScore: initial.bestScore,
-        startMode: "attract",
-      });
+      if (isHtmlGameSource(initial.source)) {
+        host.setPaused(true);
+        setMode("attract");
+        setHud({ ...INITIAL_HUD, best: initial.bestScore || 0 });
+      } else {
+        host.loadGame(initial.source, initial.blueprint, {
+          bestScore: initial.bestScore,
+          startMode: "attract",
+        });
+      }
     });
 
     return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
       buildAbortRef.current?.abort();
       platformSdk.cancelSandboxAd(false);
       host.destroy();
@@ -378,12 +539,177 @@ export default function App() {
     };
   }, []);
 
-  const nextHudScoreSnapshot = useRef(0);
-  useEffect(() => {
-    nextHudScoreSnapshot.current = hud.score;
-  }, [hud.score]);
+  // SandboxGameViewport callbacks
+  const handleSandboxHudPatch = useCallback((patch: SandboxHudPatch) => {
+    setHud((prev) => {
+      const nextScore =
+        typeof patch.score === "number" && Number.isFinite(patch.score)
+          ? Math.max(0, Math.floor(patch.score))
+          : prev.score;
+      const nextBest = Math.max(prev.best, nextScore);
+      if (nextScore > 0 && nextScore >= nextBest) {
+        void saveBestScore(activeGameIdRef.current, nextBest);
+      }
+      return {
+        ...prev,
+        score: nextScore,
+        best: nextBest,
+        lives:
+          typeof patch.lives === "number" && Number.isFinite(patch.lives)
+            ? Math.max(0, Math.floor(patch.lives))
+            : prev.lives,
+        wave:
+          typeof patch.wave === "number" && Number.isFinite(patch.wave)
+            ? Math.max(1, Math.floor(patch.wave))
+            : prev.wave,
+        combo:
+          typeof patch.combo === "number" && Number.isFinite(patch.combo)
+            ? Math.max(1, Math.floor(patch.combo))
+            : prev.combo,
+        speed:
+          patch.speed !== undefined
+            ? patch.speed === null
+              ? null
+              : Math.round(patch.speed)
+            : prev.speed,
+        energy:
+          typeof patch.energy === "number" && Number.isFinite(patch.energy)
+            ? Math.max(0, Math.min(100, Math.round(patch.energy)))
+            : prev.energy,
+      };
+    });
+  }, []);
 
-  // Feed index and swipe navigation (Prev / Next game in the TikTok feed)
+  const handleSandboxToast = useCallback((message: string) => {
+    setHud((prev) => ({ ...prev, toast: message }));
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setHud((prev) => ({ ...prev, toast: null }));
+    }, 2400);
+  }, []);
+
+  const handleSandboxGameOver = useCallback((reason: string, finalScore?: number) => {
+    setMode("gameover");
+    setPaused(false);
+    setHud((prev) => {
+      const score =
+        typeof finalScore === "number" && Number.isFinite(finalScore)
+          ? Math.max(prev.score, Math.floor(finalScore))
+          : prev.score;
+      const best = Math.max(prev.best, score);
+      if (score > 0 && score >= best) {
+        void saveBestScore(activeGameIdRef.current, best);
+      }
+      return {
+        ...prev,
+        score,
+        best,
+        gameOverReason: reason || "Run Complete",
+      };
+    });
+    void loadAllGames().then(setGames);
+    const gid = activeGameIdRef.current;
+    const gTitle = activeGameTitleRef.current;
+    const user = currentUserRef.current;
+    const runScore =
+      typeof finalScore === "number"
+        ? Math.floor(finalScore)
+        : nextHudScoreSnapshot.current;
+    const runWave = hudWaveSnapshotRef.current;
+    const elapsedSec = runStartedAtRef.current
+      ? Math.max(1, Math.round((Date.now() - runStartedAtRef.current) / 1000))
+      : 0;
+    if (user) {
+      void syncGameProgressToCloud({
+        player: user,
+        gameId: gid,
+        gameTitle: gTitle,
+        score: runScore,
+        wave: runWave,
+        incrementPlay: true,
+        addedPlaySeconds: elapsedSec,
+      }).catch(() => {});
+    } else {
+      saveGuestGameSave(gid, gTitle, {
+        score: runScore,
+        wave: runWave,
+        incrementPlay: true,
+      });
+      setGuestSaveTick((t) => t + 1);
+    }
+    if (user && !isOfficialShowcaseId(gid)) {
+      void recordPublishedGameScore({
+        gameId: gid,
+        score: runScore,
+        holderName: user.goarTag ? `@${user.goarTag}` : user.displayName,
+        incrementPlay: true,
+      }).catch(() => {});
+    }
+    if (
+      user &&
+      activeEventRef.current &&
+      activeEventRef.current.gameId === gid &&
+      runScore > 0
+    ) {
+      void joinOrSubmitEventScore({
+        event: activeEventRef.current,
+        player: user,
+        score: runScore,
+      }).catch(() => {});
+    }
+  }, []);
+
+  const handleSandboxSaveProgress = useCallback((data: Record<string, unknown>) => {
+    const gid = activeGameIdRef.current;
+    const gTitle = activeGameTitleRef.current;
+    const user = currentUserRef.current;
+    if (user) {
+      void syncGameProgressToCloud({
+        player: user,
+        gameId: gid,
+        gameTitle: gTitle,
+        score: nextHudScoreSnapshot.current,
+        wave: hudWaveSnapshotRef.current,
+        mergeSaveData: data,
+      }).catch(() => {});
+    } else {
+      saveGuestGameSave(gid, gTitle, {
+        score: nextHudScoreSnapshot.current,
+        wave: hudWaveSnapshotRef.current,
+        mergeSaveData: data,
+      });
+      setGuestSaveTick((t) => t + 1);
+    }
+  }, []);
+
+  const handleSandboxUnlockAchievement = useCallback(
+    (id: string, title: string) => {
+      const gid = activeGameIdRef.current;
+      const gTitle = activeGameTitleRef.current;
+      const user = currentUserRef.current;
+      if (user) {
+        void syncGameProgressToCloud({
+          player: user,
+          gameId: gid,
+          gameTitle: gTitle,
+          achievementId: id,
+        }).catch(() => {});
+      } else {
+        saveGuestGameSave(gid, gTitle, { achievementId: id });
+        setGuestSaveTick((t) => t + 1);
+      }
+      handleSandboxToast(`🏆 ${title}`);
+    },
+    [handleSandboxToast]
+  );
+
+  const handleSandboxError = useCallback((message: string) => {
+    setRuntimeError(message);
+  }, []);
+
+  // Feed index and swipe navigation (Prev / Next game in the feed)
   const currentFeedIndex = Math.max(
     0,
     feedGames.findIndex((g) => g.id === activeGame.id)
@@ -402,6 +728,10 @@ export default function App() {
     [currentFeedIndex, feedGames, mountFeedGame]
   );
 
+  useEffect(() => {
+    swipeFeedRef.current = handleSwipeFeed;
+  }, [handleSwipeFeed]);
+
   // Mouse wheel & Keyboard feed navigation when in attract mode on the main feed
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -413,35 +743,48 @@ export default function App() {
           target.isContentEditable);
       if (typing) return;
 
-      if (e.key === "Escape" && activeDrawer !== "none") {
+      if (e.key === "Escape" && goarTagOpen) {
+        setGoarTagOpen(false);
+      } else if (e.key === "Escape" && activeDrawer !== "none") {
         setActiveDrawer("none");
       } else if (
         (e.key === "PageDown" || (e.key === "ArrowDown" && mode !== "playing")) &&
-        activeDrawer === "none"
+        activeDrawer === "none" &&
+        !goarTagOpen
       ) {
         e.preventDefault();
         handleSwipeFeed(1);
       } else if (
         (e.key === "PageUp" || (e.key === "ArrowUp" && mode !== "playing")) &&
-        activeDrawer === "none"
+        activeDrawer === "none" &&
+        !goarTagOpen
       ) {
         e.preventDefault();
         handleSwipeFeed(-1);
       } else if (
         e.key.toLowerCase() === "p" &&
         mode === "playing" &&
-        activeDrawer === "none"
+        activeDrawer === "none" &&
+        !goarTagOpen
       ) {
-        const host = hostRef.current;
-        if (!host) return;
-        const next = !host.isPaused();
-        host.setPaused(next);
-        setPaused(next);
+        if (isSandboxGameRef.current) {
+          setPaused((prev) => {
+            const next = !prev;
+            sandboxRef.current?.setPaused(next);
+            return next;
+          });
+        } else {
+          const host = hostRef.current;
+          if (!host) return;
+          const next = !host.isPaused();
+          host.setPaused(next);
+          setPaused(next);
+        }
       }
     };
 
     const onWheel = (e: WheelEvent) => {
-      if (activeDrawer !== "none" || inspectorOpen || mode === "playing") return;
+      if (activeDrawer !== "none" || goarTagOpen || mode === "playing") return;
       if (Math.abs(e.deltaY) < 40) return;
       const now = Date.now();
       if (now - wheelCooldownRef.current < 550) return;
@@ -455,47 +798,65 @@ export default function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("wheel", onWheel);
     };
-  }, [activeDrawer, inspectorOpen, mode, handleSwipeFeed]);
+  }, [activeDrawer, goarTagOpen, mode, handleSwipeFeed]);
+
+  const handleOpenGoarTag = () => {
+    setGoarTagOpen(true);
+    if (mode === "playing") {
+      if (isSandboxGame) {
+        sandboxRef.current?.setPaused(true);
+        setPaused(true);
+      } else if (hostRef.current && !hostRef.current.isPaused()) {
+        hostRef.current.setPaused(true);
+        setPaused(true);
+      }
+    }
+  };
 
   const handleSelectTab = (tab: StudioDrawerTab) => {
+    setGoarTagOpen(false);
     setActiveDrawer(tab);
-    if (tab !== "none") {
-      setInspectorOpen(false);
-    }
-    if (
-      tab !== "none" &&
-      mode === "playing" &&
-      hostRef.current &&
-      !hostRef.current.isPaused()
-    ) {
-      hostRef.current.setPaused(true);
-      setPaused(true);
+    if (tab !== "none" && mode === "playing") {
+      if (isSandboxGame) {
+        sandboxRef.current?.setPaused(true);
+        setPaused(true);
+      } else if (hostRef.current && !hostRef.current.isPaused()) {
+        hostRef.current.setPaused(true);
+        setPaused(true);
+      }
     }
   };
 
   const handleStartPlay = () => {
     setActiveDrawer("none");
+    setGoarTagOpen(false);
     setPaused(false);
+    runStartedAtRef.current = Date.now();
+    if (isSandboxGame) {
+      setMode("playing");
+      setHud((prev) => ({
+        ...INITIAL_HUD,
+        best: Math.max(prev.best, activeGame.bestScore || 0, activeCloudSave.bestScore),
+      }));
+      sandboxRef.current?.startPlaying();
+      return;
+    }
     hostRef.current?.startPlaying();
   };
 
-  const handleContinueRewarded = async () => {
-    const granted = await platformSdk.showRewarded("second-wind");
-    if (granted) {
-      setActiveDrawer("none");
-      setPaused(false);
-      hostRef.current?.continueAfterReward();
-      proceduralAudio.play("win");
-    }
-  };
-
   const handleStartOrTogglePause = () => {
-    const host = hostRef.current;
-    if (!host) return;
     if (mode !== "playing") {
       handleStartPlay();
       return;
     }
+    if (isSandboxGame) {
+      const next = !paused;
+      sandboxRef.current?.setPaused(next);
+      setPaused(next);
+      return;
+    }
+    const host = hostRef.current;
+    if (!host) return;
     const next = !host.isPaused();
     host.setPaused(next);
     setPaused(next);
@@ -503,19 +864,54 @@ export default function App() {
 
   const handleRestart = () => {
     setActiveDrawer("none");
+    setGoarTagOpen(false);
     setPaused(false);
+    runStartedAtRef.current = Date.now();
+    if (isSandboxGame) {
+      setMode("playing");
+      setHud((prev) => ({
+        ...INITIAL_HUD,
+        best: Math.max(prev.best, activeGame.bestScore || 0, activeCloudSave.bestScore),
+      }));
+      sandboxRef.current?.restart();
+      return;
+    }
     hostRef.current?.startPlaying();
   };
 
   const handleCycleCamera = () => {
+    if (isSandboxGame) {
+      sandboxRef.current?.sendKey("KeyC", "c", true);
+      window.setTimeout(() => {
+        sandboxRef.current?.sendKey("KeyC", "c", false);
+      }, 60);
+      return;
+    }
     const host = hostRef.current;
     if (!host) return;
     setCameraMode(host.cycleCameraMode());
   };
 
+  const handleJoinAndPlayEvent = (evt: MultiplayerEvent) => {
+    activeEventRef.current = evt;
+    setActiveEvent(evt);
+    setActiveDrawer("none");
+    const feedMatch = feedGames.find((g) => g.id === evt.gameId);
+    if (feedMatch) {
+      mountFeedGame(feedMatch, "attract");
+    } else {
+      const localMatch = games.find((g) => g.id === evt.gameId);
+      if (localMatch) {
+        mountGameInHost(localMatch, "attract");
+      }
+    }
+    proceduralAudio.play("coin");
+  };
+
   const handleToggleMute = () => {
     const next = !muted;
     proceduralAudio.setMuted(next);
+    sandboxRef.current?.setMuted(next);
     setMuted(next);
   };
 
@@ -578,7 +974,7 @@ export default function App() {
   };
 
   const handlePublishActiveToFeed = async (
-    visibility: PlayDropVisibility = "public"
+    visibility: GameVisibility = "public"
   ) => {
     if (isPublishingFeed) return;
     let user = currentUser;
@@ -628,7 +1024,7 @@ export default function App() {
       hud.score || hud.best || activeGame.bestScore || 500
     );
     const challenger =
-      currentUser?.handle || activeFeedGame.authorHandle || "playerone";
+      currentUser?.handle || activeFeedGame.authorHandle || "goarplayer";
     const challengeUrl = `${window.location.origin}${window.location.pathname}?drop=${encodeURIComponent(
       activeFeedGame.id
     )}&challenge=${targetScore}&by=${encodeURIComponent(challenger)}`;
@@ -654,10 +1050,20 @@ export default function App() {
     []
   );
 
+  const verifyGameSourceUniversal = useCallback(
+    (source: string, blueprint: GameRecord["blueprint"]) => {
+      if (isHtmlGameSource(source)) {
+        return verifyHtmlGameSource(source);
+      }
+      const host = hostRef.current;
+      if (!host) return { ok: true as const };
+      return host.verifySource(source, blueprint);
+    },
+    []
+  );
+
   const handleRestoreVersion = (snapshot: GameVersionSnapshot) => {
-    const host = hostRef.current;
-    if (!host) return;
-    const check = host.verifySource(snapshot.source, activeGame.blueprint);
+    const check = verifyGameSourceUniversal(snapshot.source, activeGame.blueprint);
     if (!check.ok) {
       setRuntimeError(`Snapshot verification error: ${check.error}`);
       return;
@@ -671,33 +1077,39 @@ export default function App() {
     proceduralAudio.play("win");
   };
 
-  const handleImportAgentSource = async (agentSource: string) => {
-    const host = hostRef.current;
-    if (!host) return;
-    const check = host.verifySource(agentSource, activeGame.blueprint);
-    if (!check.ok) {
-      setRuntimeError(`Agent script verification failed: ${check.error}`);
-      return;
+  const handleAutoRepairRuntimeError = async () => {
+    if (!runtimeError || isRepairingRuntime) return;
+    setIsRepairingRuntime(true);
+    try {
+      const resolvedSource = isHtmlGameSource(activeGame.source)
+        ? await resolveHtmlGameSource(activeGame.source)
+        : activeGame.source;
+      const fixedSource = await requestGameRepair({
+        source: resolvedSource,
+        error: runtimeError,
+        blueprint: activeGame.blueprint,
+      });
+      const check = verifyGameSourceUniversal(fixedSource, activeGame.blueprint);
+      if (!check.ok) {
+        throw new Error(check.error || "Auto-repair verification failed");
+      }
+      const saved = await saveCustomGame({
+        id: activeGame.isShowcase ? undefined : activeGame.id,
+        blueprint: activeGame.blueprint,
+        source: fixedSource,
+      });
+      const updatedLibrary = await loadAllGames();
+      setGames(updatedLibrary);
+      setActiveFeedGame((prev) => ({ ...prev, id: saved.id, source: saved.source }));
+      mountGameInHost(saved, "playing");
+      proceduralAudio.play("win");
+    } catch (err) {
+      setRuntimeError(
+        err instanceof Error ? err.message : "Auto-repair could not fix the error"
+      );
+    } finally {
+      setIsRepairingRuntime(false);
     }
-    pushVersionSnapshot(
-      activeGame.id,
-      `Before MCP Agent import (${activeGame.blueprint.title})`,
-      activeGame.source
-    );
-    const saved = await saveCustomGame({
-      blueprint: activeGame.blueprint,
-      source: agentSource,
-    });
-    const updatedLibrary = await loadAllGames();
-    setGames(updatedLibrary);
-    setActiveFeedGame((prev) => ({
-      ...prev,
-      id: saved.id,
-      source: saved.source,
-      isShowcase: false,
-    }));
-    mountGameInHost(saved, "playing");
-    proceduralAudio.play("win");
   };
 
   const handleSelectGame = (record: GameRecord) => {
@@ -741,84 +1153,82 @@ export default function App() {
     }
   };
 
-  const handleSaveDecal = async (decal: GameDecalConfig) => {
-    hostRef.current?.applyDecal(decal);
-    const updatedSource = embedDecalInSource(activeGame.source, decal);
-    const updatedBlueprint = {
-      ...activeGame.blueprint,
-      decal,
-    };
-
-    const saved = await saveCustomGame({
-      id: activeGame.isShowcase ? undefined : activeGame.id,
-      blueprint: updatedBlueprint,
-      source: updatedSource,
-    });
-    const updatedLibrary = await loadAllGames();
-    setGames(updatedLibrary);
-
-    activeGameIdRef.current = saved.id;
-    setActiveGame(saved);
-    setActiveFeedGame((prev) => ({
-      ...prev,
-      id: saved.id,
-      blueprint: saved.blueprint,
-      source: saved.source,
-      isShowcase: false,
-    }));
-    setFeedGames((prev) =>
-      prev.map((item) =>
-        item.id === activeGame.id || item.id === saved.id
-          ? {
-              ...item,
-              blueprint: saved.blueprint,
-              source: saved.source,
-            }
-          : item
-      )
-    );
-    proceduralAudio.play("win");
-  };
-
-  const handleForgeSubmit = async (values: ForgeFormValues) => {
-    setForgeDefaults(values);
+  const handleCreateGame = async (
+    conceptPrompt: string,
+    selectedEngine: CreateEngineMode
+  ) => {
     buildAbortRef.current?.abort();
     const ctl = new AbortController();
     buildAbortRef.current = ctl;
-
-    const refGame = getShowcaseByGenre(values.genre);
+    const creatorName = currentUserRef.current?.displayName || "goar.app Creator";
 
     setBuildProgress({
       active: true,
       stepIndex: 0,
-      statusText: "Designing 3D blueprint with Gemini…",
+      statusText: "Architecting game blueprint & choosing JS CDN stack…",
       error: null,
     });
 
     try {
       let blueprint;
       try {
-        blueprint = await requestBlueprint(values, ctl.signal);
+        blueprint = await requestBlueprint(
+          {
+            concept: conceptPrompt,
+            engineMode: selectedEngine,
+            creator: creatorName,
+          },
+          ctl.signal
+        );
       } catch (bpErr: unknown) {
         if (ctl.signal.aborted) return;
         const msg = bpErr instanceof Error ? bpErr.message : String(bpErr);
         if (/GEMINI_API_KEY|403|401|API_KEY_INVALID/i.test(msg)) {
           throw bpErr;
         }
-        blueprint = buildFallbackBlueprint(values);
+        blueprint = {
+          ...buildFallbackBlueprint({
+            genre: "racer",
+            concept: conceptPrompt,
+            lighting: "golden-dusk",
+            creator: creatorName,
+            mechanic: "",
+          }),
+          engineMode: selectedEngine === "2d" ? ("2d" as const) : ("3d" as const),
+          runtime: "cdn-html" as const,
+          cdnStack:
+            selectedEngine === "2d"
+              ? ["phaser", "gsap"]
+              : ["three", "simplex-noise"],
+        };
       }
 
       if (ctl.signal.aborted) return;
 
+      const stackLabel =
+        blueprint.cdnStack?.slice(0, 3).join(" + ") ||
+        (blueprint.engineMode === "2d" ? "Phaser 3" : "Three.js");
+
       setBuildProgress({
         active: true,
         stepIndex: 1,
-        statusText: `Synthesizing ${blueprint.title} 3D world & physics…`,
+        statusText: `Coding ${blueprint.title} (${(blueprint.engineMode || "3d").toUpperCase()} · ${stackLabel}) + Nano Banana cover…`,
         error: null,
       });
 
+      // Fire Nano Banana 16:9 cover & 1:1 icon generation in parallel with flagship game coding
+      const artPromise = requestNanoBananaArt(
+        {
+          blueprint,
+          stylePrompt: conceptPrompt,
+          mode: "both",
+          quality: "fast",
+        },
+        ctl.signal
+      ).catch(() => null);
+
       let source = await requestGameBuild(
-        { blueprint, referenceSource: refGame.source },
+        { blueprint, concept: conceptPrompt },
         ctl.signal
       );
 
@@ -827,38 +1237,53 @@ export default function App() {
       setBuildProgress({
         active: true,
         stepIndex: 2,
-        statusText: "Verifying 3D meshes and 60fps simulation…",
+        statusText: "Running pre-flight CDN & engine checks…",
         error: null,
       });
 
-      const host = hostRef.current;
-      if (host) {
-        const check1 = host.verifySource(source, blueprint);
-        if (!check1.ok) {
-          setBuildProgress({
-            active: true,
-            stepIndex: 2,
-            statusText: "Auto-repairing detected issue in 3D script…",
-            error: null,
-          });
-          source = await requestGameRepair(
-            { source, error: check1.error, blueprint },
-            ctl.signal
-          );
-          if (ctl.signal.aborted) return;
-          const check2 = host.verifySource(source, blueprint);
-          if (!check2.ok) {
-            throw new Error(`Verification failed after repair: ${check2.error}`);
-          }
+      const check1 = verifyGameSourceUniversal(source, blueprint);
+      if (!check1.ok) {
+        setBuildProgress({
+          active: true,
+          stepIndex: 2,
+          statusText: "Auto-repairing detected issue in generated game…",
+          error: null,
+        });
+        source = await requestGameRepair(
+          { source, error: check1.error || "Pre-flight check failed", blueprint },
+          ctl.signal
+        );
+        if (ctl.signal.aborted) return;
+        const check2 = verifyGameSourceUniversal(source, blueprint);
+        if (!check2.ok) {
+          throw new Error(`Verification failed after repair: ${check2.error}`);
         }
       }
 
       setBuildProgress({
         active: true,
         stepIndex: 3,
-        statusText: "Mounting & publishing your custom 3D game…",
+        statusText: "Attaching Nano Banana cover & icon and launching…",
         error: null,
       });
+
+      const artResult = await artPromise;
+      const autoDecal: GameDecalConfig = {
+        ...synthesizeBrandFromPrompt(conceptPrompt, blueprint),
+        ...(artResult?.iconDataUrl ? { artworkIconUrl: artResult.iconDataUrl } : {}),
+        ...(artResult?.bannerDataUrl ? { artworkBannerUrl: artResult.bannerDataUrl } : {}),
+        ...(artResult?.modelUsed ? { artModel: artResult.modelUsed } : {}),
+      };
+      blueprint = {
+        ...blueprint,
+        runtime: (isHtmlGameSource(source) ? "cdn-html" : "three-module") as
+          | "cdn-html"
+          | "three-module",
+        decal: autoDecal,
+      };
+      if (!isHtmlGameSource(source)) {
+        source = embedDecalInSource(source, autoDecal);
+      }
 
       const saved = await saveCustomGame({ blueprint, source });
       const updatedLibrary = await loadAllGames();
@@ -923,26 +1348,28 @@ export default function App() {
   };
 
   const handleSubmitTweak = async (instruction: string) => {
-    const host = hostRef.current;
-    if (!host || isTweaking) return;
+    if (isTweaking) return;
     setIsTweaking(true);
     setTweakError(null);
 
     try {
+      const resolvedSource = isHtmlGameSource(activeGame.source)
+        ? await resolveHtmlGameSource(activeGame.source)
+        : activeGame.source;
       let updatedSource = await requestGameTweak({
-        source: activeGame.source,
+        source: resolvedSource,
         instruction,
         blueprint: activeGame.blueprint,
       });
 
-      const check1 = host.verifySource(updatedSource, activeGame.blueprint);
+      const check1 = verifyGameSourceUniversal(updatedSource, activeGame.blueprint);
       if (!check1.ok) {
         updatedSource = await requestGameRepair({
           source: updatedSource,
-          error: check1.error,
+          error: check1.error || "Pre-flight check failed",
           blueprint: activeGame.blueprint,
         });
-        const check2 = host.verifySource(updatedSource, activeGame.blueprint);
+        const check2 = verifyGameSourceUniversal(updatedSource, activeGame.blueprint);
         if (!check2.ok) {
           throw new Error(`Remix verification failed: ${check2.error}`);
         }
@@ -960,6 +1387,9 @@ export default function App() {
 
       const remixedBlueprint = {
         ...activeGame.blueprint,
+        runtime: isHtmlGameSource(updatedSource)
+          ? ("cdn-html" as const)
+          : ("three-module" as const),
         title: activeGame.blueprint.title.endsWith("Remix")
           ? activeGame.blueprint.title
           : `${activeGame.blueprint.title} Remix`,
@@ -1015,6 +1445,7 @@ export default function App() {
         });
       }
 
+      setActiveDrawer("none");
       mountGameInHost(saved, "playing");
       proceduralAudio.play("win");
     } catch (err: unknown) {
@@ -1031,14 +1462,39 @@ export default function App() {
   return (
     <SocialErrorBoundary>
       <div className="relative w-screen h-screen overflow-hidden bg-[#070709] text-white">
-        {/* Isolated Full-Viewport WebGL2 Mount */}
+        {/* Built-in Showcase Three.js WebGL2 Mount (hidden while a custom CDN HTML5 game is active) */}
         <div
           ref={viewportRef}
+          style={{ display: isSandboxGame ? "none" : "block" }}
           className="fixed inset-0 z-0 w-full h-full"
           aria-label="Three.js 3D Game Viewport"
         />
 
-        {/* Spacious Top Navigation & Feed Prev/Next Switcher */}
+        {/* Isolated Sandboxed Custom CDN 3D & 2D HTML5 Game Viewport */}
+        {isSandboxGame && (
+          <SandboxGameViewport
+            ref={sandboxRef}
+            gameId={activeGame.id}
+            source={activeGame.source}
+            gameConfig={activeGame.blueprint.gameConfig}
+            coverUrl={activeGame.blueprint.decal?.artworkBannerUrl}
+            iconUrl={activeGame.blueprint.decal?.artworkIconUrl}
+            player={activeGoarPlayer}
+            cloudSave={activeCloudSave}
+            muted={muted}
+            playing={mode === "playing"}
+            paused={paused}
+            onHudPatch={handleSandboxHudPatch}
+            onToast={handleSandboxToast}
+            onGameOver={handleSandboxGameOver}
+            onRuntimeError={handleSandboxError}
+            onSaveProgress={handleSandboxSaveProgress}
+            onUnlockAchievement={handleSandboxUnlockAchievement}
+            onRequestSignIn={handleOpenGoarTag}
+          />
+        )}
+
+        {/* Crisp Top Navigation & Feed Prev/Next Switcher */}
         <TopBar
           activeDrawer={activeDrawer}
           gameTitle={activeGame.blueprint.title}
@@ -1051,7 +1507,9 @@ export default function App() {
           cameraMode={cameraMode}
           feedIndex={currentFeedIndex}
           feedTotal={feedGames.length}
+          currentUser={currentUser}
           onSelectTab={handleSelectTab}
+          onOpenGoarTag={handleOpenGoarTag}
           onPrevGame={() => handleSwipeFeed(-1)}
           onNextGame={() => handleSwipeFeed(1)}
           onStartOrTogglePause={handleStartOrTogglePause}
@@ -1060,7 +1518,7 @@ export default function App() {
           onToggleMute={handleToggleMute}
         />
 
-        {/* TikTok Game Feed Card, On-Screen Arcade Controls & PlayDrop Challenge HUD */}
+        {/* Mobile-First Auto-Art Cover Screen, Pause & Game Over HUD */}
         <GameHud
           blueprint={activeGame.blueprint}
           source={activeGame.source}
@@ -1071,75 +1529,111 @@ export default function App() {
           hud={hud}
           mode={mode}
           paused={paused}
-          drawerOpen={activeDrawer !== "none" || inspectorOpen}
-          simulatedAd={simulatedAd}
+          drawerOpen={activeDrawer !== "none" || goarTagOpen}
           challengeTarget={challengeTarget}
+          activeEventTitle={
+            activeEvent && activeEvent.gameId === activeGame.id
+              ? activeEvent.title
+              : null
+          }
+          playerGoarTag={currentUser?.goarTag || null}
+          cloudBestScore={activeCloudSave.bestScore}
           onStartPlay={handleStartPlay}
           onPrevFeedGame={() => handleSwipeFeed(-1)}
           onNextFeedGame={() => handleSwipeFeed(1)}
-          onContinueRewarded={() => {
-            void handleContinueRewarded();
-          }}
           onResume={() => {
-            hostRef.current?.setPaused(false);
+            if (isSandboxGame) {
+              sandboxRef.current?.setPaused(false);
+            } else {
+              hostRef.current?.setPaused(false);
+            }
             setPaused(false);
           }}
-          onOpenForge={() => handleSelectTab("forge")}
-          onOpenCommunity={() => handleSelectTab("social")}
-          onOpenDecalStudio={() => handleSelectTab("decal")}
+          onOpenForge={() => {
+            setPromptMode("create");
+            handleSelectTab("forge");
+          }}
+          onOpenCommunity={() => {
+            setSocialInitialSection("chat");
+            handleSelectTab("social");
+          }}
+          onOpenGoarTag={handleOpenGoarTag}
           onCopyChallengeLink={handleCopyChallengeLink}
-          onFinishSimulatedAd={(granted) => {
-            platformSdk.completeSandboxAd(granted);
-          }}
         />
 
-        {/* Live No-Code Studio Inspector (Sliders + GDevelop-Style Visual Rule Blocks) */}
-        <StudioInspector
-          open={activeDrawer === "none" && inspectorOpen}
-          tuning={studioTuning}
-          bloomSupported={bloomSupported}
-          isTweaking={isTweaking}
-          hasGeminiKey={true}
-          onChange={setStudioTuning}
-          onReset={() =>
-            setStudioTuning({
-              ...DEFAULT_STUDIO_TUNING,
-              rules: { ...DEFAULT_STUDIO_TUNING.rules },
-            })
-          }
-          onBakeWithAi={(instruction) => {
-            setInspectorOpen(false);
-            void handleSubmitTweak(instruction);
+        {/* Unified Mobile-First Transparent Glass Controls Across All 100 Games */}
+        <MobileGameControls
+          blueprint={activeGame.blueprint}
+          visible={mode === "playing" && !paused && activeDrawer === "none" && !goarTagOpen}
+          onKey={(code, key, down) => {
+            if (isSandboxGame) {
+              sandboxRef.current?.sendKey(code, key, down);
+            } else {
+              window.dispatchEvent(
+                new KeyboardEvent(down ? "keydown" : "keyup", {
+                  code,
+                  key,
+                  bubbles: true,
+                  cancelable: true,
+                })
+              );
+            }
           }}
-          onClose={() => setInspectorOpen(false)}
+          onLook={(dx, dy) => {
+            if (isSandboxGame) {
+              sandboxRef.current?.sendLook(dx, dy);
+            }
+          }}
+          onPointerButton={(button, down) => {
+            if (isSandboxGame) {
+              sandboxRef.current?.sendPointerButton(button, down);
+            }
+          }}
+          onAnalog={(x, y) => {
+            if (isSandboxGame) {
+              sandboxRef.current?.sendAnalog(x, y);
+            }
+          }}
+          onCycleCamera={handleCycleCamera}
         />
 
-        {/* Runtime error toast if any */}
+        {/* Runtime error toast with 1-tap AI Auto-Fix for custom CDN games */}
         {runtimeError && (
           <div
-            className="fixed top-[68px] right-4 z-50 max-w-sm px-4 py-3 rounded-2xl border border-red-500/40 text-xs text-red-200 shadow-lg"
-            style={{ backgroundColor: "rgba(20, 10, 14, 0.95)" }}
+            className="fixed top-[68px] right-4 z-50 max-w-sm px-4 py-3 rounded-2xl border border-red-500/40 text-xs text-red-200 shadow-lg space-y-2"
+            style={{ backgroundColor: "rgba(20, 10, 14, 0.96)" }}
             role="alert"
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="font-semibold text-red-100">Player One Notice</div>
+              <div className="font-semibold text-red-100">goar.app Notice</div>
               <button
                 type="button"
                 onClick={() => setRuntimeError(null)}
-                className="text-[11px] text-red-300 hover:text-white"
+                className="text-[11px] text-red-300 hover:text-white cursor-pointer"
               >
                 Dismiss
               </button>
             </div>
-            <p className="mt-1">{runtimeError}</p>
+            <p className="break-words">{runtimeError}</p>
+            {isSandboxGame && (
+              <button
+                type="button"
+                disabled={isRepairingRuntime}
+                onClick={() => {
+                  void handleAutoRepairRuntimeError();
+                }}
+                className="w-full py-1.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-xs font-bold text-white cursor-pointer transition-colors"
+              >
+                {isRepairingRuntime ? "Auto-Repairing with AI…" : "Auto-Fix with AI"}
+              </button>
+            )}
           </div>
         )}
 
-        {/* Spacious 4-Tab Bottom Navigation Bar + TikTok Right Action Rail */}
+        {/* Mobile-First 4-Tab Bottom Navigation Bar + Right Action Rail */}
         <BottomDock
           activeDrawer={activeDrawer}
           mode={mode}
-          inspectorOpen={inspectorOpen}
           isTweaking={isTweaking}
           tweakError={tweakError}
           feedIndex={currentFeedIndex}
@@ -1148,26 +1642,46 @@ export default function App() {
           commentsCount={activeFeedGame.commentsCount}
           liked={Boolean(likedIds[activeFeedGame.id])}
           versionHistory={versionHistoryByGame[activeGame.id] || []}
-          onSelectTab={handleSelectTab}
-          onToggleInspector={() => setInspectorOpen((v) => !v)}
+          onSelectTab={(tab) => {
+            if (tab === "social") {
+              setSocialInitialSection("events");
+            }
+            handleSelectTab(tab);
+          }}
           onPrevGame={() => handleSwipeFeed(-1)}
           onNextGame={() => handleSwipeFeed(1)}
           onToggleLike={() => {
             void handleToggleLike();
           }}
-          onOpenComments={() => handleSelectTab("social")}
-          onShareGame={handleShareActiveGame}
+          onOpenComments={() => {
+            setSocialInitialSection("comments");
+            handleSelectTab("social");
+          }}
+          onOpenEvents={() => {
+            setSocialInitialSection("events");
+            handleSelectTab("social");
+          }}
+          onShareGame={() => {
+            handleShareActiveGame();
+            setSocialInitialSection("share");
+            handleSelectTab("social");
+          }}
           onSubmitTweak={handleSubmitTweak}
           onRestoreVersion={handleRestoreVersion}
         />
 
-        {/* Discover & Community Feed Drawer */}
+        {/* Full-Screen Social Hub: Multiplayer Events, Live Chat, Comments, Invites & Share */}
         <SocialDrawer
-          open={activeDrawer === "social"}
+          open={activeDrawer === "social" || activeDrawer === "publish"}
+          initialSection={socialInitialSection}
+          activeGame={activeGame}
           activeFeedGame={activeFeedGame}
           allFeedGames={feedGames}
+          events={multiplayerEvents}
+          activeEventId={activeEvent?.id || null}
           currentUser={currentUser}
           liked={Boolean(likedIds[activeFeedGame.id])}
+          bloomEnabled={bloomEnabled}
           onClose={() => setActiveDrawer("none")}
           onSignIn={() => {
             void handleSignIn();
@@ -1178,118 +1692,118 @@ export default function App() {
           onToggleLike={() => {
             void handleToggleLike();
           }}
-          onSelectFeedGame={(g) => mountFeedGame(g, "attract")}
+          onSelectFeedGame={(g) => {
+            setActiveDrawer("none");
+            mountFeedGame(g, "attract");
+          }}
+          onJoinAndPlayEvent={handleJoinAndPlayEvent}
           onForkRemix={(g) => {
             mountFeedGame(g, "attract");
-            setForgeDefaults({
-              genre: g.blueprint.genre,
-              concept: `A bold 3D remix of ${g.blueprint.title}: ${g.blueprint.tagline}`,
-              lighting: g.blueprint.lighting,
-              creator: currentUser?.displayName || "Player One",
-              mechanic: g.blueprint.signatureMechanic,
-            });
+            setPromptMode("create");
+            setPromptDraft(
+              `A flagship remix of ${g.blueprint.title}: ${g.blueprint.tagline}`
+            );
+            setEngineMode(g.blueprint.engineMode || "auto");
             setActiveDrawer("forge");
           }}
-          onPublishLocalGame={() => {
-            void handlePublishActiveToFeed("public");
-          }}
-          canPublishActiveLocal={isLocalUnpublished}
-          isPublishing={isPublishingFeed}
-          onSwitchHub={(tab) => setActiveDrawer(tab)}
-        />
-
-        {/* Mobile-First Generate & AI Creating Screen */}
-        <ForgeDrawer
-          open={activeDrawer === "forge"}
-          initialValues={forgeDefaults}
-          progress={buildProgress}
-          onClose={() => setActiveDrawer("none")}
-          onSubmit={handleForgeSubmit}
-          onCancelBuild={handleCancelBuild}
-        />
-
-        {/* My Apps / 3D Games Library */}
-        <LibraryDrawer
-          open={activeDrawer === "library"}
-          games={games}
-          activeGameId={activeGame.id}
-          onClose={() => setActiveDrawer("none")}
-          onSelectGame={handleSelectGame}
-          onDeleteGame={handleDeleteGame}
-          onCustomizeDecal={(game) => {
-            handleSelectGame(game);
-            setActiveDrawer("decal");
-          }}
-          onCreateNew={() => setActiveDrawer("forge")}
-          onSwitchHub={(tab) => setActiveDrawer(tab)}
-        />
-
-        {/* Icon & 3D Game Decal Designer */}
-        <DecalStudioDrawer
-          open={activeDrawer === "decal"}
-          blueprint={activeGame.blueprint}
-          source={activeGame.source}
-          onClose={() => setActiveDrawer("none")}
-          onLivePreview={(decal) => {
-            hostRef.current?.applyDecal(decal);
-          }}
-          onSaveDecal={(decal) => {
-            void handleSaveDecal(decal);
-          }}
-        />
-
-        {/* Three.js Source & Blueprint Inspector */}
-        <CodeDrawer
-          open={activeDrawer === "code"}
-          game={activeGame}
-          onClose={() => setActiveDrawer("none")}
-          onOpenPublish={() => setActiveDrawer("publish")}
-        />
-
-        {/* PlayDrop Cloud, MCP Agent Plugin & Distribution SDKs */}
-        <PublishDrawer
-          open={activeDrawer === "publish"}
-          game={activeGame}
-          activeDropId={activeFeedGame.id}
-          activeVisibility={activeFeedGame.visibility}
-          isSignedIn={Boolean(currentUser)}
-          isPublishingDrop={isPublishingFeed}
-          compliance={sdkCompliance}
-          events={sdkEvents}
-          muted={muted}
-          bloomEnabled={bloomEnabled}
-          onClose={() => setActiveDrawer("none")}
           onPublishDrop={async (vis) => {
             await handlePublishActiveToFeed(vis);
           }}
           onCopyChallengeLink={handleCopyChallengeLink}
-          onImportAgentSource={(src) => {
-            void handleImportAgentSource(src);
+          canPublishActiveLocal={isLocalUnpublished}
+          isPublishing={isPublishingFeed}
+        />
+
+        {/* Full-Screen Flagship 3D & 2D Game Creation Studio */}
+        <CreateDrawer
+          open={activeDrawer === "forge"}
+          activeGameTitle={activeGame.blueprint.title}
+          activeBlueprint={activeGame.blueprint}
+          activeSource={activeGame.source}
+          promptMode={promptMode}
+          promptDraft={promptDraft}
+          engineMode={engineMode}
+          buildProgress={buildProgress}
+          isTweaking={isTweaking}
+          tweakError={tweakError}
+          versionHistory={versionHistoryByGame[activeGame.id] || []}
+          onChangePromptMode={setPromptMode}
+          onChangePromptDraft={setPromptDraft}
+          onChangeEngineMode={setEngineMode}
+          onSubmitCreate={(prompt, selectedMode) => {
+            void handleCreateGame(prompt, selectedMode);
           }}
-          onSimulatePause={() => platformSdk.simulatePlatformPause()}
-          onSimulateResume={() => platformSdk.simulatePlatformResume()}
-          onSimulateAudioToggle={(enabled) =>
-            platformSdk.simulatePlatformAudioToggle(enabled)
-          }
-          onTestInterstitial={() => {
-            void platformSdk.showInterstitial("studio-sandbox-test").then(() => {
-              if (mode === "playing") {
-                hostRef.current?.setPaused(false);
-                setPaused(false);
-              }
-            });
+          onCancelBuild={handleCancelBuild}
+          onSubmitRemix={(instruction) => {
+            void handleSubmitTweak(instruction);
           }}
-          onTestRewarded={() => {
-            void platformSdk
-              .showRewarded("studio-sandbox-reward")
-              .then((granted) => {
-                if (granted && mode === "gameover") {
-                  setActiveDrawer("none");
-                  hostRef.current?.continueAfterReward();
-                }
-              });
+          onDismissError={() => {
+            setBuildProgress((p) => ({ ...p, error: null }));
+            setTweakError(null);
           }}
-          onSwitchHub={(tab) => setActiveDrawer(tab)}
+          onRestoreVersion={handleRestoreVersion}
+        />
+
+        {/* Unified Full-Screen Explore Hub (All Games + My Games + Community) */}
+        <LibraryDrawer
+          open={activeDrawer === "library"}
+          games={games}
+          feedGames={feedGames}
+          activeGameId={activeGame.id}
+          onClose={() => setActiveDrawer("none")}
+          onSelectGame={handleSelectGame}
+          onSelectFeedGame={(fg) => {
+            setActiveDrawer("none");
+            mountFeedGame(fg, "attract");
+          }}
+          onDeleteGame={handleDeleteGame}
+          onForkRemix={(record) => {
+            handleSelectGame(record);
+            setPromptMode("create");
+            setPromptDraft(
+              `A flagship remix of ${record.blueprint.title}: ${record.blueprint.tagline}`
+            );
+            setEngineMode(record.blueprint.engineMode || "auto");
+            setActiveDrawer("forge");
+          }}
+          onShareGame={() => {
+            handleShareActiveGame();
+          }}
+          onCreateNew={() => {
+            setPromptMode("create");
+            setActiveDrawer("forge");
+          }}
+        />
+
+        {/* Full-Screen GoarTag Identity & Cloud Gameplay Vault */}
+        <GoarTagModal
+          open={goarTagOpen}
+          currentUser={currentUser}
+          cloudSaves={cloudSaves}
+          onClose={() => setGoarTagOpen(false)}
+          onSignIn={() => {
+            void handleSignIn();
+          }}
+          onSignOut={() => {
+            void handleSignOut();
+          }}
+          onProfileUpdated={(updatedProfile) => {
+            currentUserRef.current = updatedProfile;
+            setCurrentUser(updatedProfile);
+          }}
+          onLaunchSavedGame={(gameId) => {
+            setGoarTagOpen(false);
+            setActiveDrawer("none");
+            const feedMatch = feedGames.find((g) => g.id === gameId);
+            if (feedMatch) {
+              mountFeedGame(feedMatch, "attract");
+              return;
+            }
+            const localMatch = games.find((g) => g.id === gameId);
+            if (localMatch) {
+              handleSelectGame(localMatch);
+            }
+          }}
         />
       </div>
     </SocialErrorBoundary>

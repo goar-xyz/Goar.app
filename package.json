@@ -12,11 +12,13 @@
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "@google/adk": "^2.5.0",
     "@google/genai": "^3.6.1",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "@xstate/react": "^5.0.0",
     "ajv": "^8.17.1",
+    "animejs": "^5.0.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "esbuild": "^0.25.0",
@@ -32,7 +34,8 @@
     "three": "0.170.0",
     "tsx": "^4.19.2",
     "vite": "^6.1.0",
-    "xstate": "^5.19.2"
+    "xstate": "^5.19.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.1.0",

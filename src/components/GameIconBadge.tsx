@@ -20,7 +20,14 @@ const PIXEL_MAP = {
   sm: 44,
   md: 56,
   lg: 76,
-  xl: 128,
+  xl: 112,
+} as const;
+
+const RADIUS_MAP = {
+  sm: "rounded-xl",
+  md: "rounded-2xl",
+  lg: "rounded-2xl",
+  xl: "rounded-3xl",
 } as const;
 
 export const GameIconBadge: React.FC<GameIconBadgeProps> = ({
@@ -41,7 +48,10 @@ export const GameIconBadge: React.FC<GameIconBadgeProps> = ({
     return getDefaultDecalForBlueprint(blueprint);
   }, [blueprint, source, decalOverride]);
 
+  const artworkIconUrl = resolvedDecal.artworkIconUrl;
+
   useEffect(() => {
+    if (artworkIconUrl) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -51,7 +61,7 @@ export const GameIconBadge: React.FC<GameIconBadgeProps> = ({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     drawGameIconToContext(ctx, renderSize, resolvedDecal, blueprint.title);
-  }, [px, resolvedDecal, blueprint.title]);
+  }, [px, resolvedDecal, blueprint.title, artworkIconUrl]);
 
   const InteractiveTag = onClick ? "button" : "div";
 
@@ -59,7 +69,7 @@ export const GameIconBadge: React.FC<GameIconBadgeProps> = ({
     <InteractiveTag
       type={onClick ? "button" : undefined}
       onClick={onClick}
-      title={titleAttr || `${blueprint.title} App Icon & Decal`}
+      title={titleAttr || `${blueprint.title} App Icon`}
       className={`relative inline-flex items-center justify-center shrink-0 select-none ${
         onClick
           ? "cursor-pointer transition-transform hover:scale-105 active:scale-95"
@@ -67,11 +77,20 @@ export const GameIconBadge: React.FC<GameIconBadgeProps> = ({
       } ${className}`}
       style={{ width: px, height: px }}
     >
-      <canvas
-        ref={canvasRef}
-        className="w-full h-full block drop-shadow-[0_6px_16px_rgba(0,0,0,0.65)]"
-        style={{ width: px, height: px }}
-      />
+      {artworkIconUrl ? (
+        <img
+          src={artworkIconUrl}
+          alt={`${blueprint.title} icon`}
+          className={`w-full h-full object-cover block border border-white/20 shadow-[0_8px_20px_rgba(0,0,0,0.65)] ${RADIUS_MAP[size]}`}
+          style={{ width: px, height: px }}
+        />
+      ) : (
+        <canvas
+          ref={canvasRef}
+          className="w-full h-full block drop-shadow-[0_6px_16px_rgba(0,0,0,0.65)]"
+          style={{ width: px, height: px }}
+        />
+      )}
     </InteractiveTag>
   );
 };

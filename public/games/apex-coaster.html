@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Apex Coaster — Three.js r186 360° Neon Tube Runner</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #05050b; font-family: 'Inter', system-ui, sans-serif; color: #f8fafc; touch-action: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; display: none; }
+  #hud.active { display: block; }
+  .top { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; }
+  .pill { background: rgba(7,8,16,.74); border: 1px solid rgba(255,255,255,.15); backdrop-filter: blur(10px); border-radius: 12px; padding: 7px 14px; text-align: center; min-width: 82px; }
+  .pill span { display: block; font-size: 9px; letter-spacing: .16em; text-transform: uppercase; color: rgba(255,255,255,.55); font-weight: 700; }
+  .pill strong { font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; }
+  .bot { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .bar { width: 190px; height: 7px; border-radius: 99px; background: rgba(255,255,255,.12); overflow: hidden; }
+  .fill { height: 100%; width: 100%; background: linear-gradient(90deg, var(--accent, #ec4899), var(--secondary, #22d3ee)); transition: width .12s; }
+  .hint { font-size: 11px; font-weight: 700; color: rgba(255,255,255,.68); letter-spacing: .06em; }
+  #gameOver { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; background: rgba(5,5,12,.78); backdrop-filter: blur(12px); }
+  #gameOver.show { display: flex; }
+  .card { background: rgba(12,12,24,.96); border: 1px solid rgba(255,255,255,.16); border-radius: 22px; padding: 26px 30px; text-align: center; max-width: 330px; width: 90%; }
+  .card h2 { font-size: 25px; font-weight: 900; margin-bottom: 6px; }
+  .card p { font-size: 13px; color: rgba(255,255,255,.65); margin-bottom: 18px; }
+  .btn { width: 100%; border: none; border-radius: 14px; padding: 13px; font-weight: 800; font-size: 14px; color: #fff; background: linear-gradient(135deg, #ef4444, #f43f5e); cursor: pointer; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="hud">
+  <div class="top">
+    <div class="pill"><span>Speed</span><strong id="hudSpd">0</strong></div>
+    <div class="pill"><span>Combo</span><strong id="hudCombo">x1</strong></div>
+    <div class="pill"><span>Score</span><strong id="hudScore">0</strong></div>
+  </div>
+  <div class="bot">
+    <div class="bar"><div class="fill" id="shieldFill"></div></div>
+    <div class="hint">A / D or Drag to Orbit 360° · SPACE Nitro Boost</div>
+  </div>
+</div>
+<div id="gameOver">
+  <div class="card">
+    <h2>HULL BREACHED</h2>
+    <p id="goText">Final Score: 0</p>
+    <button class="btn" id="btnRetry">RE-ENTER TUNNEL</button>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+const CFG = Object.assign({
+  bg: '#060612',
+  tubeColor: '#12132a',
+  ribColor: '#ec4899',
+  secondaryColor: '#22d3ee',
+  obstacleColor: '#ff3b5c',
+  craftColor: '#f8fafc',
+  baseSpeed: 64,
+  maxSpeed: 132,
+  tubeRadius: 6.2,
+  bloomStrength: 0.65,
+}, window.PLAYER_ONE_CONFIG || {});
+
+document.documentElement.style.setProperty('--accent', CFG.ribColor);
+document.documentElement.style.setProperty('--secondary', CFG.secondaryColor);
+
+// Audio
+const audio = { ctx: null, muted: false };
+function sfx(f1, f2, dur, type = 'sine', vol = 0.12) {
+  if (audio.muted) return;
+  if (!audio.ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) audio.ctx = new AC(); }
+  if (!audio.ctx) return;
+  if (audio.ctx.state === 'suspended') audio.ctx.resume().catch(() => {});
+  const now = audio.ctx.currentTime;
+  const o = audio.ctx.createOscillator(), g = audio.ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f1, now); o.frequency.exponentialRampToValueAtTime(f2, now + dur);
+  g.gain.setValueAtTime(vol, now); g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  o.connect(g); g.connect(audio.ctx.destination);
+  o.start(now); o.stop(now + dur + 0.02);
+}
+
+// Renderer + Postprocessing (Three.js r186)
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(CFG.bg);
+scene.fog = new THREE.FogExp2(CFG.bg, 0.0085);
+
+const camera = new THREE.PerspectiveCamera(76, window.innerWidth / window.innerHeight, 0.1, 260);
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), CFG.bloomStrength, 0.45, 0.72);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+scene.add(new THREE.AmbientLight('#8090b8', 0.9));
+const pLight = new THREE.PointLight(CFG.secondaryColor, 3.2, 42);
+scene.add(pLight);
+
+// Curved Neon Tunnel Segments (Recycled seamlessly)
+const R = CFG.tubeRadius;
+const SEG_COUNT = 34;
+const SEG_LEN = 7.5;
+const segments = [];
+
+const cTexCanvas = document.createElement('canvas'); cTexCanvas.width = 256; cTexCanvas.height = 256;
+const cg = cTexCanvas.getContext('2d');
+cg.fillStyle = CFG.tubeColor; cg.fillRect(0, 0, 256, 256);
+cg.strokeStyle = CFG.ribColor; cg.globalAlpha = 0.35; cg.lineWidth = 4;
+for (let i = 0; i < 256; i += 32) {
+  cg.beginPath(); cg.moveTo(i, 0); cg.lineTo(i, 256); cg.stroke();
+  cg.beginPath(); cg.moveTo(0, i); cg.lineTo(256, i); cg.stroke();
+}
+const tubeTex = new THREE.CanvasTexture(cTexCanvas);
+tubeTex.wrapS = tubeTex.wrapT = THREE.RepeatWrapping;
+tubeTex.repeat.set(6, 2);
+tubeTex.colorSpace = THREE.SRGBColorSpace;
+
+const shellMat = new THREE.MeshStandardMaterial({ map: tubeTex, side: THREE.BackSide, roughness: 0.4, metalness: 0.65 });
+const ribMat = new THREE.MeshStandardMaterial({ color: CFG.ribColor, emissive: CFG.ribColor, emissiveIntensity: 2.1 });
+const ringMat = new THREE.MeshStandardMaterial({ color: CFG.secondaryColor, emissive: CFG.secondaryColor, emissiveIntensity: 2.4 });
+const obsMat = new THREE.MeshStandardMaterial({ color: CFG.obstacleColor, emissive: CFG.obstacleColor, emissiveIntensity: 2.0, roughness: 0.25 });
+
+const segGeo = new THREE.CylinderGeometry(R, R, SEG_LEN + 0.12, 24, 1, true);
+segGeo.rotateX(Math.PI / 2);
+const ribGeo = new THREE.TorusGeometry(R - 0.08, 0.09, 8, 28);
+
+for (let i = 0; i < SEG_COUNT; i++) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(segGeo, shellMat));
+  g.add(new THREE.Mesh(ribGeo, ribMat));
+  g.position.z = -i * SEG_LEN;
+  scene.add(g);
+  segments.push(g);
+}
+
+// Track Curve Offset Function
+function curveOffset(z) {
+  return {
+    x: Math.sin(z * 0.015) * 7.5 + Math.cos(z * 0.008) * 3.5,
+    y: Math.cos(z * 0.012) * 5.2
+  };
+}
+
+// Player Craft
+const craft = new THREE.Group();
+const hullMat = new THREE.MeshStandardMaterial({ color: CFG.craftColor, roughness: 0.2, metalness: 0.8 });
+const glowMat = new THREE.MeshStandardMaterial({ color: CFG.secondaryColor, emissive: CFG.secondaryColor, emissiveIntensity: 2.5 });
+const nose = new THREE.Mesh(new THREE.ConeGeometry(0.48, 2.2, 6), hullMat);
+nose.rotation.x = -Math.PI / 2;
+const wing = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.1, 0.72), hullMat);
+wing.position.set(0, -0.08, 0.35);
+const thrL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.55, 8), glowMat);
+thrL.rotation.x = Math.PI / 2; thrL.position.set(-0.42, -0.05, 0.95);
+const thrR = thrL.clone(); thrR.position.x = 0.42;
+craft.add(nose, wing, thrL, thrR);
+scene.add(craft);
+
+// Obstacles & Boost Rings
+const hazards = [];
+const boosts = [];
+const obsGeo = new THREE.BoxGeometry(2.4, 1.4, 0.9);
+const orbGeo = new THREE.OctahedronGeometry(0.65, 0);
+
+function spawnAhead(z) {
+  const ang = Math.random() * Math.PI * 2;
+  const off = curveOffset(z);
+  const m = new THREE.Mesh(obsGeo, obsMat);
+  const rad = R - 1.05;
+  m.position.set(off.x + Math.cos(ang) * rad, off.y + Math.sin(ang) * rad, z);
+  m.rotation.z = ang + Math.PI / 2;
+  scene.add(m);
+  hazards.push({ mesh: m, ang, z, hit: false });
+
+  if (Math.random() < 0.65) {
+    const bang = ang + Math.PI + (Math.random() - 0.5) * 1.1;
+    const b = new THREE.Mesh(orbGeo, ringMat);
+    b.position.set(off.x + Math.cos(bang) * (R - 1.25), off.y + Math.sin(bang) * (R - 1.25), z - 3.5);
+    scene.add(b);
+    boosts.push({ mesh: b, ang: bang, z: z - 3.5, taken: false });
+  }
+}
+
+// Warp Speed Stars
+const starGeo = new THREE.BufferGeometry();
+const starPos = new Float32Array(260 * 3);
+for (let i = 0; i < 260; i++) {
+  const a = Math.random() * 6.28, r = R * (0.25 + Math.random() * 0.68);
+  starPos[i * 3] = Math.cos(a) * r;
+  starPos[i * 3 + 1] = Math.sin(a) * r;
+  starPos[i * 3 + 2] = -Math.random() * 180;
+}
+starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: CFG.secondaryColor, size: 0.16, transparent: true, opacity: 0.75 }));
+scene.add(stars);
+
+// Game State
+const st = {
+  z: 0, ang: -Math.PI / 2, angVel: 0,
+  speed: CFG.baseSpeed, boostTimer: 0,
+  shield: 100, combo: 1, score: 0,
+  nextSpawnZ: -35, playing: false, dead: false
+};
+const keys = {};
+let dragSteer = 0, dragging = false, lastX = 0;
+
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'Space' && st.playing && !st.dead && st.boostTimer <= 0) {
+    st.boostTimer = 1.4;
+    sfx(280, 920, 0.25, 'sawtooth', 0.12);
+  }
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+renderer.domElement.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; });
+window.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  dragSteer = THREE.MathUtils.clamp((e.clientX - lastX) * 0.08, -1.6, 1.6);
+  lastX = e.clientX;
+});
+window.addEventListener('pointerup', () => { dragging = false; dragSteer = 0; });
+
+const hudEl = document.getElementById('hud');
+const hudSpd = document.getElementById('hudSpd');
+const hudCombo = document.getElementById('hudCombo');
+const hudScore = document.getElementById('hudScore');
+const shieldFill = document.getElementById('shieldFill');
+const gameOverEl = document.getElementById('gameOver');
+
+function syncHud() {
+  hudSpd.textContent = `${Math.round(st.speed * 4.2)}`;
+  hudCombo.textContent = `x${st.combo}`;
+  hudScore.textContent = String(Math.round(st.score));
+  shieldFill.style.width = `${Math.max(0, st.shield)}%`;
+  window.PlayerOne?.setScore?.(Math.round(st.score));
+  window.PlayerOne?.setSpeed?.(Math.round(st.speed * 4.2));
+}
+
+function resetRun(playNow) {
+  hazards.forEach(h => scene.remove(h.mesh)); hazards.length = 0;
+  boosts.forEach(b => scene.remove(b.mesh)); boosts.length = 0;
+  st.z = 0; st.ang = -Math.PI / 2; st.angVel = 0;
+  st.speed = CFG.baseSpeed; st.boostTimer = 0;
+  st.shield = 100; st.combo = 1; st.score = 0;
+  st.nextSpawnZ = -35; st.dead = false; st.playing = !!playNow;
+  for (let i = 0; i < 16; i++) { spawnAhead(st.nextSpawnZ); st.nextSpawnZ -= 14; }
+  gameOverEl.classList.remove('show');
+  hudEl.classList.toggle('active', st.playing);
+  syncHud();
+}
+
+document.getElementById('btnRetry').addEventListener('click', () => resetRun(true));
+window.PlayerOne?.onPlay?.(() => resetRun(true));
+window.PlayerOne?.onRestart?.(() => resetRun(true));
+window.PlayerOne?.onMute?.(m => { audio.muted = !!m; });
+
+resetRun(!!window.PlayerOne?.isPlaying?.());
+
+function angleDiff(a, b) {
+  let d = (a - b) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return Math.abs(d);
+}
+
+const timer = new THREE.Timer();
+timer.connect(document);
+
+renderer.setAnimationLoop((timestamp) => {
+  timer.update(timestamp);
+  const dt = Math.min(timer.getDelta(), 0.05);
+
+  if (!st.dead) {
+    st.boostTimer = Math.max(0, st.boostTimer - dt);
+    const targetSpeed = Math.min(CFG.maxSpeed, CFG.baseSpeed + Math.abs(st.z) * 0.015) + (st.boostTimer > 0 ? 44 : 0);
+    st.speed += (targetSpeed - st.speed) * Math.min(1, dt * 4);
+    st.z -= st.speed * dt;
+
+    let steer = 0;
+    if (!st.playing) {
+      steer = Math.sin(st.z * 0.025) * 0.75;
+    } else {
+      steer = (keys['KeyD']||keys['ArrowRight']?1:0) - (keys['KeyA']||keys['ArrowLeft']?1:0) + dragSteer;
+      dragSteer *= 0.85;
+      st.score += st.speed * dt * 0.45 * st.combo;
+    }
+    st.angVel += (steer * 3.4 - st.angVel) * Math.min(1, dt * 14);
+    st.ang += st.angVel * dt;
+
+    // Recycle tunnel segments
+    const baseSeg = Math.floor(-st.z / SEG_LEN);
+    for (let i = 0; i < SEG_COUNT; i++) {
+      const idx = baseSeg + i - 2;
+      const sz = -idx * SEG_LEN;
+      const off = curveOffset(sz);
+      segments[i].position.set(off.x, off.y, sz);
+    }
+
+    // Spawn ahead
+    while (st.nextSpawnZ > st.z - 220) {
+      spawnAhead(st.nextSpawnZ);
+      st.nextSpawnZ -= Math.max(8.5, 14.5 - Math.abs(st.z) * 0.0012);
+    }
+
+    // Craft placement along curved tube wall
+    const off = curveOffset(st.z);
+    const craftR = R - 1.15;
+    craft.position.set(off.x + Math.cos(st.ang) * craftR, off.y + Math.sin(st.ang) * craftR, st.z);
+    craft.rotation.z = st.ang + Math.PI / 2 - st.angVel * 0.14;
+    pLight.position.copy(craft.position);
+
+    // Camera trailing inside tube
+    const camOff = curveOffset(st.z + 7.2);
+    const camR = R - 2.45;
+    camera.position.set(camOff.x + Math.cos(st.ang) * camR, camOff.y + Math.sin(st.ang) * camR, st.z + 7.2);
+    const lookOff = curveOffset(st.z - 24);
+    camera.lookAt(lookOff.x + Math.cos(st.ang) * (R - 1.6), lookOff.y + Math.sin(st.ang) * (R - 1.6), st.z - 24);
+    camera.rotation.z = st.ang + Math.PI / 2;
+    const targetFov = st.boostTimer > 0 ? 92 : 76 + (st.speed - CFG.baseSpeed) * 0.14;
+    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
+    camera.updateProjectionMatrix();
+
+    // Stars follow
+    stars.position.set(off.x, off.y, st.z);
+
+    // Collisions
+    for (let i = hazards.length - 1; i >= 0; i--) {
+      const h = hazards[i];
+      if (!h.hit && Math.abs(h.z - st.z) < 1.35 && angleDiff(h.ang, st.ang) < 0.34 && st.playing) {
+        h.hit = true;
+        st.shield -= 34;
+        st.combo = 1;
+        sfx(160, 52, 0.28, 'sawtooth', 0.16);
+        if (st.shield <= 0) {
+          st.dead = true;
+          document.getElementById('goText').textContent = `Final Score: ${Math.round(st.score)}`;
+          gameOverEl.classList.add('show');
+          window.PlayerOne?.gameOver?.(Math.round(st.score));
+        }
+      }
+      if (h.z > st.z + 18) { scene.remove(h.mesh); hazards.splice(i, 1); }
+    }
+    for (let i = boosts.length - 1; i >= 0; i--) {
+      const b = boosts[i];
+      b.mesh.rotation.y += dt * 4;
+      if (!b.taken && Math.abs(b.z - st.z) < 1.9 && angleDiff(b.ang, st.ang) < 0.42 && st.playing) {
+        b.taken = true; b.mesh.visible = false;
+        st.combo = Math.min(12, st.combo + 1);
+        st.score += 180 * st.combo;
+        st.boostTimer = 0.85;
+        st.shield = Math.min(100, st.shield + 8);
+        sfx(540, 1240, 0.16, 'sine', 0.12);
+      }
+      if (b.z > st.z + 18) { scene.remove(b.mesh); boosts.splice(i, 1); }
+    }
+    if (st.playing) syncHud();
+  }
+
+  composer.render();
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

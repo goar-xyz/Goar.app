@@ -71,10 +71,14 @@ service cloud.firestore {
       return v is string && v.size() >= 4 && v.size() <= 16;
     }
 
+    function isValidGoarTag(t) {
+      return t is string && t.size() >= 3 && t.size() <= 24 && t.matches('^[a-z0-9_]+$');
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'handle', 'avatarColor', 'bio', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'handle', 'avatarColor', 'bio',
+          'uid', 'displayName', 'handle', 'goarTag', 'goarTagClaimed', 'avatarColor', 'bio',
           'avatarBody', 'avatarHat', 'avatarBack', 'avatarPrimary', 'avatarAccent', 'avatarSkin',
           'createdAt', 'updatedAt'
         ])
@@ -82,6 +86,8 @@ service cloud.firestore {
         && data.uid == request.auth.uid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
         && data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 32 && data.handle.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('goarTag' in data) || isValidGoarTag(data.goarTag))
+        && (!('goarTagClaimed' in data) || data.goarTagClaimed is bool)
         && isValidHex(data.avatarColor)
         && data.bio is string && data.bio.size() <= 180
         && (!('avatarBody' in data) || isValidAvatarBody(data.avatarBody))
@@ -90,6 +96,49 @@ service cloud.firestore {
         && (!('avatarPrimary' in data) || isValidHex(data.avatarPrimary))
         && (!('avatarAccent' in data) || isValidHex(data.avatarAccent))
         && (!('avatarSkin' in data) || isValidHex(data.avatarSkin))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGoarTagClaim(data, tagKey) {
+      return data.keys().hasAll(['tagKey', 'goarTag', 'uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tagKey', 'goarTag', 'uid', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidGoarTag(tagKey)
+        && data.tagKey == tagKey
+        && isValidGoarTag(data.goarTag)
+        && data.goarTag == tagKey
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGameSave(data, userId, gameId) {
+      return data.keys().hasAll([
+          'uid', 'gameId', 'gameTitle', 'goarTag',
+          'bestScore', 'lastScore', 'bestWave', 'playsCount', 'totalPlaySeconds',
+          'achievements', 'saveDataJson', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'gameId', 'gameTitle', 'goarTag',
+          'bestScore', 'lastScore', 'bestWave', 'playsCount', 'totalPlaySeconds',
+          'achievements', 'saveDataJson', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(userId)
+        && isValidId(gameId)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.gameId == gameId
+        && data.gameTitle is string && data.gameTitle.size() >= 1 && data.gameTitle.size() <= 64
+        && data.goarTag is string && data.goarTag.size() >= 2 && data.goarTag.size() <= 32
+        && data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100000000
+        && data.lastScore is int && data.lastScore >= 0 && data.lastScore <= 100000000
+        && data.bestWave is int && data.bestWave >= 1 && data.bestWave <= 100000
+        && data.playsCount is int && data.playsCount >= 0 && data.playsCount <= 1000000
+        && data.totalPlaySeconds is int && data.totalPlaySeconds >= 0 && data.totalPlaySeconds <= 100000000
+        && data.achievements is list && data.achievements.size() <= 64
+        && data.saveDataJson is string && data.saveDataJson.size() <= 32768
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -296,11 +345,60 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'handle', 'avatarColor', 'bio',
+          'displayName', 'handle', 'goarTag', 'goarTagClaimed', 'avatarColor', 'bio',
           'avatarBody', 'avatarHat', 'avatarBack', 'avatarPrimary', 'avatarAccent', 'avatarSkin',
           'updatedAt'
         ]);
       allow delete: if false;
+
+      // Per-Game Cloud Saves (Scores, Levels, Unlocks, Achievements & JSON Progress)
+      match /game_saves/{gameId} {
+        allow get: if isSignedIn() && request.auth.uid == userId && isValidId(gameId);
+        allow list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isVerifiedUser()
+          && request.auth.uid == userId
+          && isValidGameSave(incoming(), userId, gameId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && request.auth.uid == userId
+          && isValidGameSave(incoming(), userId, gameId)
+          && incoming().uid == existing().uid
+          && incoming().gameId == existing().gameId
+          && incoming().createdAt == existing().createdAt
+          && incoming().bestScore >= existing().bestScore
+          && incoming().bestWave >= existing().bestWave
+          && incoming().playsCount >= existing().playsCount
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && request.auth.uid == userId
+          && isValidId(gameId);
+      }
+    }
+
+    // Globally Unique GoarTag Registry (Atomic Claim & Availability Check)
+    match /goartags/{tagKey} {
+      allow get: if isValidGoarTag(tagKey);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidGoarTagClaim(incoming(), tagKey)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && existing().uid == request.auth.uid
+        && isValidGoarTagClaim(incoming(), tagKey)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser()
+        && isValidGoarTag(tagKey)
+        && existing().uid == request.auth.uid;
     }
 
     // Published 3D Games & PlayDrop Instant Cloud Drops (Public, Unlisted, Private)
@@ -564,6 +662,329 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(inviteId)
         && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+    }
+
+    function isValidPrizeType(p) {
+      return p is string && (
+        p == 'badge' || p == 'trophy' || p == 'spotlight' || p == 'custom_reward'
+      );
+    }
+
+    function isValidEventFormat(f) {
+      return f is string && (
+        f == 'high_score' || f == 'time_attack' || f == 'survival_wave'
+      );
+    }
+
+    function isValidMultiplayerEvent(data) {
+      return data.keys().hasAll([
+          'id', 'visibility', 'title', 'gameId', 'gameTitle',
+          'hostUid', 'hostName', 'hostHandle',
+          'prizeSummary', 'prizeType', 'format', 'rulesSummary',
+          'maxPlayers', 'entryFee', 'rulesAccepted',
+          'startsAtMs', 'endsAtMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'visibility', 'title', 'gameId', 'gameTitle',
+          'hostUid', 'hostName', 'hostHandle',
+          'prizeSummary', 'prizeType', 'format', 'rulesSummary',
+          'maxPlayers', 'entryFee', 'rulesAccepted',
+          'startsAtMs', 'endsAtMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.visibility == 'public'
+        && data.title is string && data.title.size() >= 4 && data.title.size() <= 64
+        && isValidId(data.gameId)
+        && data.gameTitle is string && data.gameTitle.size() >= 1 && data.gameTitle.size() <= 64
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 48
+        && data.hostHandle is string && data.hostHandle.size() >= 2 && data.hostHandle.size() <= 32
+        && data.prizeSummary is string && data.prizeSummary.size() >= 4 && data.prizeSummary.size() <= 120
+        && isValidPrizeType(data.prizeType)
+        && isValidEventFormat(data.format)
+        && data.rulesSummary is string && data.rulesSummary.size() >= 20 && data.rulesSummary.size() <= 400
+        && data.maxPlayers is int && data.maxPlayers >= 4 && data.maxPlayers <= 500
+        && data.entryFee is int && data.entryFee == 0
+        && data.rulesAccepted is bool && data.rulesAccepted == true
+        && data.startsAtMs is int && data.endsAtMs is int
+        && data.endsAtMs >= data.startsAtMs + 900000
+        && data.endsAtMs <= data.startsAtMs + 2592000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEventEntry(data) {
+      return data.keys().hasAll([
+          'uid', 'eventId', 'displayName', 'handle', 'avatarColor',
+          'bestScore', 'runsCount', 'rulesAccepted', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'eventId', 'displayName', 'handle', 'avatarColor',
+          'bestScore', 'runsCount', 'rulesAccepted', 'joinedAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && isValidId(data.eventId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 32
+        && isValidHex(data.avatarColor)
+        && data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100000000
+        && data.runsCount is int && data.runsCount >= 0 && data.runsCount <= 100000
+        && data.rulesAccepted is bool && data.rulesAccepted == true
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Multiplayer Tournaments & Community Hosted Events (Strict Eligibility Enforced)
+    match /multiplayer_events/{eventId} {
+      allow get: if isValidId(eventId) && resource.data.visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(eventId)
+        && isValidMultiplayerEvent(incoming())
+        && incoming().id == eventId
+        && incoming().hostUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(eventId)
+        && isValidMultiplayerEvent(incoming())
+        && existing().hostUid == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(eventId)
+        && existing().hostUid == request.auth.uid;
+
+      match /entries/{userId} {
+        allow get: if isValidId(eventId) && isValidId(userId);
+        allow list: if resource.data.eventId == eventId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(eventId)
+          && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidEventEntry(incoming())
+          && incoming().eventId == eventId
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/multiplayer_events/$(eventId));
+
+        allow update: if isVerifiedUser()
+          && isValidId(eventId)
+          && isValidId(userId)
+          && userId == request.auth.uid
+          && isValidEventEntry(incoming())
+          && incoming().uid == existing().uid
+          && incoming().eventId == existing().eventId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().bestScore >= existing().bestScore
+          && incoming().runsCount >= existing().runsCount
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(eventId)
+          && isValidId(userId)
+          && userId == request.auth.uid;
+      }
+    }
+
+    function isValidPvpMode(m) {
+      return m is string && (
+        m == 'duel_1v1' || m == 'arena_4p' || m == 'direct_arena'
+      );
+    }
+
+    function isValidPvpStatus(s) {
+      return s is string && (
+        s == 'waiting' || s == 'countdown' || s == 'playing' || s == 'finished'
+      );
+    }
+
+    function isValidPvpActionType(t) {
+      return t is string && (
+        t == 'hit' || t == 'ko' || t == 'shoot' || t == 'pickup' || t == 'emote'
+      );
+    }
+
+    function isValidPvpMatch(data, matchId) {
+      return data.keys().hasAll([
+          'id', 'roomCode', 'visibility', 'gameId', 'gameTitle', 'mode',
+          'hostUid', 'hostGoarTag', 'status', 'maxPlayers', 'durationSec',
+          'startedAtMs', 'endsAtMs', 'winnerUid', 'winnerGoarTag', 'winnerScore',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'roomCode', 'visibility', 'gameId', 'gameTitle', 'mode',
+          'hostUid', 'hostGoarTag', 'status', 'maxPlayers', 'durationSec',
+          'startedAtMs', 'endsAtMs', 'winnerUid', 'winnerGoarTag', 'winnerScore',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(matchId)
+        && data.id == matchId
+        && data.roomCode is string && data.roomCode.size() >= 4 && data.roomCode.size() <= 10 && data.roomCode.matches('^[A-Z0-9]+$')
+        && data.visibility == 'public'
+        && isValidId(data.gameId)
+        && data.gameTitle is string && data.gameTitle.size() >= 1 && data.gameTitle.size() <= 64
+        && isValidPvpMode(data.mode)
+        && isValidId(data.hostUid)
+        && data.hostGoarTag is string && data.hostGoarTag.size() >= 2 && data.hostGoarTag.size() <= 32
+        && isValidPvpStatus(data.status)
+        && data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 4
+        && data.durationSec is int && data.durationSec >= 30 && data.durationSec <= 600
+        && data.startedAtMs is int && data.startedAtMs >= 0
+        && data.endsAtMs is int && data.endsAtMs >= 0
+        && data.winnerUid is string && data.winnerUid.size() <= 128
+        && data.winnerGoarTag is string && data.winnerGoarTag.size() <= 32
+        && data.winnerScore is int && data.winnerScore >= 0 && data.winnerScore <= 100000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPvpPlayer(data, matchId, userId) {
+      return data.keys().hasAll([
+          'uid', 'matchId', 'goarTag', 'displayName', 'avatarColor',
+          'ready', 'alive', 'score', 'lives', 'wave', 'kills', 'deaths', 'hp',
+          'emote', 'emoteSeq', 'stateJson', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'matchId', 'goarTag', 'displayName', 'avatarColor',
+          'ready', 'alive', 'score', 'lives', 'wave', 'kills', 'deaths', 'hp',
+          'emote', 'emoteSeq', 'stateJson', 'joinedAt', 'updatedAt'
+        ])
+        && isValidId(userId)
+        && isValidId(matchId)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.matchId == matchId
+        && data.goarTag is string && data.goarTag.size() >= 2 && data.goarTag.size() <= 32
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 48
+        && isValidHex(data.avatarColor)
+        && data.ready is bool
+        && data.alive is bool
+        && data.score is int && data.score >= 0 && data.score <= 100000000
+        && data.lives is int && data.lives >= 0 && data.lives <= 99
+        && data.wave is int && data.wave >= 1 && data.wave <= 10000
+        && data.kills is int && data.kills >= 0 && data.kills <= 10000
+        && data.deaths is int && data.deaths >= 0 && data.deaths <= 10000
+        && data.hp is int && data.hp >= 0 && data.hp <= 1000
+        && data.emote is string && data.emote.size() <= 16
+        && data.emoteSeq is int && data.emoteSeq >= 0 && data.emoteSeq <= 1000000
+        && data.stateJson is string && data.stateJson.size() <= 4096
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPvpAction(data, matchId, actionId) {
+      return data.keys().hasAll([
+          'id', 'matchId', 'fromUid', 'fromGoarTag', 'targetUid',
+          'type', 'damage', 'payloadJson', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'matchId', 'fromUid', 'fromGoarTag', 'targetUid',
+          'type', 'damage', 'payloadJson', 'createdAt'
+        ])
+        && isValidId(matchId)
+        && isValidId(actionId)
+        && data.id == actionId
+        && data.matchId == matchId
+        && data.fromUid == request.auth.uid
+        && data.fromGoarTag is string && data.fromGoarTag.size() >= 2 && data.fromGoarTag.size() <= 32
+        && data.targetUid is string && data.targetUid.size() <= 128
+        && isValidPvpActionType(data.type)
+        && data.damage is int && data.damage >= 0 && data.damage <= 500
+        && data.payloadJson is string && data.payloadJson.size() <= 1024
+        && data.createdAt is timestamp;
+    }
+
+    // Real-Time Player vs Player (PvP) Live Match Rooms
+    match /pvp_matches/{matchId} {
+      allow get: if isValidId(matchId) && resource.data.visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidPvpMatch(incoming(), matchId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'waiting'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidPvpMatch(incoming(), matchId)
+        && incoming().id == existing().id
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostUid == existing().hostUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Host controls match start, countdown, rematch, and finish
+          existing().hostUid == request.auth.uid
+          ||
+          // Any active participant in the match can finalize an expired/finished match
+          (
+            exists(/databases/$(database)/documents/pvp_matches/$(matchId)/players/$(request.auth.uid))
+            && incoming().status == 'finished'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winnerUid', 'winnerGoarTag', 'winnerScore', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(matchId)
+        && existing().hostUid == request.auth.uid;
+
+      // Live Player State (Scores, HP, Coordinates, Ready Status & Taunts)
+      match /players/{userId} {
+        allow get: if isValidId(matchId) && isValidId(userId);
+        allow list: if resource.data.matchId == matchId;
+
+        allow create: if isVerifiedUser()
+          && userId == request.auth.uid
+          && isValidPvpPlayer(incoming(), matchId, userId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/pvp_matches/$(matchId));
+
+        allow update: if isVerifiedUser()
+          && userId == request.auth.uid
+          && isValidPvpPlayer(incoming(), matchId, userId)
+          && incoming().uid == existing().uid
+          && incoming().matchId == existing().matchId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(matchId)
+          && isValidId(userId)
+          && (
+            userId == request.auth.uid
+            || get(/databases/$(database)/documents/pvp_matches/$(matchId)).data.hostUid == request.auth.uid
+          );
+      }
+
+      // Real-Time PvP Combat & Interaction Packets (Hits, KOs, Shots, Pickups, Emotes)
+      match /actions/{actionId} {
+        allow get: if isValidId(matchId) && isValidId(actionId);
+        allow list: if resource.data.matchId == matchId;
+
+        allow create: if isVerifiedUser()
+          && isValidPvpAction(incoming(), matchId, actionId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/pvp_matches/$(matchId)/players/$(request.auth.uid));
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(matchId)
+          && isValidId(actionId)
+          && existing().fromUid == request.auth.uid;
+      }
     }
   }
 }

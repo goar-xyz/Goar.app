@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Ronin Protocol — 2D Cyber Slasher</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #06060b; color: #fff;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; opacity: 0; transition: opacity 0.35s ease; }
+  #hud.show { opacity: 1; }
+  .rank-box {
+    position: fixed; top: 68px; right: 20px; text-align: right;
+    background: rgba(10, 8, 16, 0.78); border: 1px solid rgba(239, 68, 68, 0.45);
+    border-radius: 16px; padding: 10px 16px; backdrop-filter: blur(10px);
+  }
+  .rank-letter {
+    font-size: 38px; font-weight: 900; line-height: 0.95; font-style: italic;
+    background: linear-gradient(180deg, #fff, #ff3b5c); -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .rank-sub { font-size: 10px; font-weight: 800; letter-spacing: 0.16em; color: #fca5a5; margin-top: 4px; }
+  .hud-bottom {
+    position: fixed; left: 20px; right: 20px; bottom: 84px;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 14px;
+  }
+  .vital-card {
+    background: rgba(10, 8, 16, 0.8); border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px; padding: 10px 16px; min-width: 168px; backdrop-filter: blur(10px);
+  }
+  .bar-lbl { display: flex; justify-content: space-between; font-size: 9px; font-weight: 800; letter-spacing: 0.14em; color: rgba(255,255,255,0.62); margin-bottom: 4px; }
+  .track { height: 6px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; margin-bottom: 6px; }
+  .hp-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #ef4444, #fb7185); transform-origin: left; }
+  .dash-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #38bdf8, #818cf8); transform-origin: left; }
+  .score-card {
+    background: rgba(10, 8, 16, 0.8); border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px; padding: 10px 16px; text-align: right; min-width: 144px; backdrop-filter: blur(10px);
+  }
+  .score-val { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .wave-txt { font-size: 10px; font-weight: 700; letter-spacing: 0.15em; color: #38bdf8; margin-top: 2px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div class="rank-box">
+    <div class="rank-letter" id="rankLetter">D</div>
+    <div class="rank-sub" id="comboTxt">0 HIT COMBO</div>
+  </div>
+  <div class="hud-bottom">
+    <div class="vital-card">
+      <div class="bar-lbl"><span>VITALITY</span><span id="hpTxt">100</span></div>
+      <div class="track"><div class="hp-fill" id="hpBar"></div></div>
+      <div class="bar-lbl"><span>KATANA DASH</span><span id="dashTxt">READY</span></div>
+      <div class="track" style="margin-bottom:0"><div class="dash-fill" id="dashBar"></div></div>
+    </div>
+    <div class="score-card">
+      <div class="score-val" id="scoreNum">0</div>
+      <div class="wave-txt" id="waveTxt">WAVE 1</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const P1 = window.PlayerOne || {
+  isPlaying: () => true, isMuted: () => false, ready: () => {},
+  onPlay: () => {}, onPause: () => {}, onMute: () => {}, onRestart: () => {},
+  setScore: () => {}, setLives: () => {}, setWave: () => {}, setCombo: () => {},
+  setSpeed: () => {}, setEnergy: () => {}, toast: () => {}, gameOver: () => {},
+};
+
+const CFG = Object.assign({
+  title: "Ronin Protocol",
+  bgTop: "#080714",
+  bgBottom: "#1d0c1c",
+  floorColor: "#0e0c18",
+  accent: "#ff2e63",
+  secondary: "#00e5ff",
+  scarfColor: "#ff2e63",
+  rain: true,
+  moonColor: "#ff4d6d",
+  difficulty: 1.0,
+}, window.PLAYER_ONE_CONFIG || {});
+
+// ════════════════════════════════════════════════════════════════════════════
+// PROCEDURAL KATANA & SYNTH AUDIO
+// ════════════════════════════════════════════════════════════════════════════
+class SlashAudio {
+  constructor() { this.ctx = null; this.muted = P1.isMuted(); }
+  init() {
+    if (this.ctx) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.35;
+      this.master.connect(this.ctx.destination);
+    } catch {}
+  }
+  setMuted(m) {
+    this.muted = m;
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.35, this.ctx.currentTime, 0.03);
+  }
+  playSlash() {
+    if (!this.ctx || this.muted) return;
+    if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(1180, t);
+    o.frequency.exponentialRampToValueAtTime(160, t + 0.14);
+    g.gain.setValueAtTime(0.24, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.16);
+  }
+  playParry() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    [1320, 1980, 2640].forEach((hz, i) => {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = "triangle";
+      o.frequency.setValueAtTime(hz, t + i * 0.02);
+      g.gain.setValueAtTime(0.2, t + i * 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+      o.connect(g); g.connect(this.master);
+      o.start(t + i * 0.02); o.stop(t + 0.36);
+    });
+  }
+  playKill(combo) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = "square";
+    const base = 180 * Math.pow(1.06, Math.min(14, combo));
+    o.frequency.setValueAtTime(base, t);
+    o.frequency.exponentialRampToValueAtTime(base * 0.4, t + 0.2);
+    g.gain.setValueAtTime(0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.23);
+  }
+}
+const audio = new SlashAudio();
+
+// ════════════════════════════════════════════════════════════════════════════
+// HIDPI CANVAS & WORLD SETUP
+// ════════════════════════════════════════════════════════════════════════════
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+// Raindrops & Skyline buildings
+const buildings = Array.from({ length: 22 }, (_, i) => ({
+  x: i / 22,
+  w: 0.03 + (i % 4) * 0.015,
+  h: 0.16 + ((i * 37) % 28) * 0.01,
+  lit: i % 3 === 0 ? CFG.accent : CFG.secondary,
+}));
+const rain = Array.from({ length: 110 }, () => ({
+  x: Math.random(), y: Math.random(), len: 12 + Math.random() * 18, spd: 520 + Math.random() * 340,
+}));
+
+// Game State
+let playing = P1.isPlaying();
+let paused = false;
+let score = 0, wave = 1, combo = 0, comboTimer = 0;
+let hitStop = 0, shake = 0, flashAlpha = 0, hudSync = 0, elapsed = 0;
+
+const player = {
+  x: 0, y: 0, vx: 0, vy: 0, hp: 100, maxHp: 100,
+  dashEnergy: 100, dashTimer: 0, invuln: 0, facing: 0,
+  scarf: Array.from({ length: 10 }, () => ({ x: 0, y: 0 })),
+};
+const afterimages = [];
+const slashes = [];
+const enemies = [];
+const bullets = [];
+const particles = [];
+const popups = [];
+
+const keys = {};
+let mouseX = W * 0.5, mouseY = H * 0.5;
+let pointerDown = false;
+
+window.addEventListener("keydown", (e) => {
+  keys[e.code] = true;
+  audio.init();
+  if ((e.code === "Space" || e.code === "ShiftLeft") && playing && !paused) {
+    performDashSlash(Math.cos(player.facing), Math.sin(player.facing));
+  }
+});
+window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+canvas.addEventListener("pointerdown", (e) => {
+  audio.init();
+  pointerDown = true;
+  mouseX = e.clientX; mouseY = e.clientY;
+  if (playing && !paused) {
+    const dx = mouseX - player.x, dy = mouseY - player.y;
+    const len = Math.hypot(dx, dy) || 1;
+    performDashSlash(dx / len, dy / len);
+  }
+});
+window.addEventListener("pointermove", (e) => {
+  mouseX = e.clientX; mouseY = e.clientY;
+});
+window.addEventListener("pointerup", () => { pointerDown = false; });
+
+function spawnParticles(x, y, color, count = 12, speed = 260) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = speed * (0.35 + Math.random() * 0.85);
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 0.35 + Math.random() * 0.25, maxLife: 0.6, color, r: 2 + Math.random() * 3 });
+  }
+}
+
+function addPopup(x, y, text, color = "#fff") {
+  popups.push({ x, y, text, color, life: 0.9, maxLife: 0.9 });
+}
+
+function spawnWave(n) {
+  const count = Math.min(14, 3 + n * 2);
+  const cx = W * 0.5, cy = H * 0.54;
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2 + Math.random() * 0.3;
+    const dist = Math.max(W, H) * 0.42;
+    const kind = i % 3 === 0 ? "sniper" : i % 3 === 1 ? "dasher" : "enforcer";
+    enemies.push({
+      x: Math.max(40, Math.min(W - 40, cx + Math.cos(a) * dist)),
+      y: Math.max(100, Math.min(H - 120, cy + Math.sin(a) * dist * 0.7)),
+      vx: 0, vy: 0, kind,
+      hp: (kind === "enforcer" ? 2 : 1) + Math.floor(n / 3),
+      maxHp: (kind === "enforcer" ? 2 : 1) + Math.floor(n / 3),
+      cd: 0.9 + Math.random() * 1.4,
+      telegraph: 0, aimAngle: 0, isBoss: false, r: kind === "enforcer" ? 18 : 14,
+    });
+  }
+  if (n % 3 === 0) {
+    enemies.push({
+      x: W * 0.5, y: 120, vx: 0, vy: 0, kind: "boss",
+      hp: 8 + n * 2, maxHp: 8 + n * 2, cd: 1.5, telegraph: 0, aimAngle: Math.PI / 2, isBoss: true, r: 30,
+    });
+    addPopup(W * 0.5, H * 0.32, "MECHA SHOGUN INBOUND", CFG.accent);
+  }
+}
+
+function performDashSlash(dx, dy) {
+  if (player.dashEnergy < 26) return;
+  player.dashEnergy = Math.max(0, player.dashEnergy - 28);
+  player.facing = Math.atan2(dy, dx);
+  const startX = player.x, startY = player.y;
+  const dist = Math.min(230, Math.min(W, H) * 0.32);
+  const endX = Math.max(36, Math.min(W - 36, startX + dx * dist));
+  const endY = Math.max(88, Math.min(H - 104, startY + dy * dist));
+
+  // Ghost afterimages along dash trail
+  for (let i = 0; i < 6; i++) {
+    const t = i / 6;
+    afterimages.push({ x: startX + (endX - startX) * t, y: startY + (endY - startY) * t, alpha: 0.75 * (1 - t * 0.4) });
+  }
+  slashes.push({ x1: startX, y1: startY, x2: endX, y2: endY, life: 0.24, maxLife: 0.24, color: CFG.accent });
+
+  player.x = endX; player.y = endY;
+  player.vx = dx * 180; player.vy = dy * 180;
+  player.dashTimer = 0.22;
+  player.invuln = Math.max(player.invuln, 0.24);
+  audio.playSlash();
+
+  // Check Katana Bullet Deflect Parry along dash line!
+  let deflected = 0;
+  for (const b of bullets) {
+    if (b.reflected) continue;
+    if (pointToSegDist(b.x, b.y, startX, startY, endX, endY) < 42) {
+      b.reflected = true;
+      b.vx = -b.vx * 1.9;
+      b.vy = -b.vy * 1.9;
+      b.life = 2.0;
+      deflected += 1;
+      spawnParticles(b.x, b.y, CFG.secondary, 10, 320);
+    }
+  }
+  if (deflected > 0) {
+    hitStop = 0.065;
+    shake = 12;
+    flashAlpha = 0.22;
+    combo += deflected * 2;
+    comboTimer = 4.0;
+    score += 300 * deflected * Math.max(1, combo);
+    player.dashEnergy = Math.min(100, player.dashEnergy + 45);
+    audio.playParry();
+    addPopup(endX, endY - 26, `PARRY DEFLECT x${deflected}!`, CFG.secondary);
+  }
+
+  // Check Enemies sliced along dash line!
+  let sliced = 0;
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const en = enemies[i];
+    if (pointToSegDist(en.x, en.y, startX, startY, endX, endY) < en.r + 28) {
+      en.hp -= 1;
+      sliced += 1;
+      spawnParticles(en.x, en.y, CFG.accent, 14, 340);
+      if (en.hp <= 0) {
+        combo += 1;
+        comboTimer = 3.8;
+        const pts = (en.isBoss ? 2000 : 250) * Math.max(1, combo);
+        score += pts;
+        player.dashEnergy = Math.min(100, player.dashEnergy + 42);
+        addPopup(en.x, en.y - 16, `+${pts}`, en.isBoss ? "#fde047" : CFG.accent);
+        enemies.splice(i, 1);
+      }
+    }
+  }
+  if (sliced > 0) {
+    hitStop = Math.max(hitStop, 0.055);
+    shake = Math.max(shake, 11);
+    audio.playKill(combo);
+  }
+}
+
+function pointToSegDist(px, py, x1, y1, x2, y2) {
+  const vx = x2 - x1, vy = y2 - y1;
+  const wx = px - x1, wy = py - y1;
+  const c1 = vx * wx + vy * wy;
+  if (c1 <= 0) return Math.hypot(px - x1, py - y1);
+  const c2 = vx * vx + vy * vy;
+  if (c2 <= c1) return Math.hypot(px - x2, py - y2);
+  const b = c1 / (c2 || 1);
+  return Math.hypot(px - (x1 + b * vx), py - (y1 + b * vy));
+}
+
+const hudEl = document.getElementById("hud");
+const rankLetter = document.getElementById("rankLetter");
+const comboTxt = document.getElementById("comboTxt");
+const hpBar = document.getElementById("hpBar");
+const hpTxt = document.getElementById("hpTxt");
+const dashBar = document.getElementById("dashBar");
+const dashTxt = document.getElementById("dashTxt");
+const scoreNum = document.getElementById("scoreNum");
+const waveTxt = document.getElementById("waveTxt");
+
+function resetRun(startActive) {
+  playing = startActive;
+  paused = false;
+  score = 0; wave = 1; combo = 0; comboTimer = 0;
+  hitStop = 0; shake = 0; flashAlpha = 0;
+  player.x = W * 0.5; player.y = H * 0.55;
+  player.vx = 0; player.vy = 0; player.hp = 100; player.dashEnergy = 100; player.invuln = 0;
+  player.scarf.forEach((s) => { s.x = player.x; s.y = player.y; });
+  enemies.length = 0; bullets.length = 0; slashes.length = 0; afterimages.length = 0;
+  spawnWave(1);
+  hudEl.classList.toggle("show", playing);
+  P1.setScore(0); P1.setLives(3); P1.setWave(1); P1.setCombo(1); P1.setEnergy(100);
+}
+
+P1.onPlay(() => { audio.init(); resetRun(true); });
+P1.onRestart(() => { audio.init(); resetRun(true); });
+P1.onPause((p) => { paused = p; });
+P1.onMute((m) => { audio.setMuted(m); });
+
+resetRun(playing);
+P1.ready();
+
+let lastTs = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = Math.min((now - lastTs) / 1000, 0.05);
+  lastTs = now;
+  if (paused) return;
+  elapsed += dt;
+
+  if (hitStop > 0) {
+    hitStop -= dt;
+    render();
+    return;
+  }
+
+  // Movement (AI cyber-ronin demo in attract mode, tight WASD/Arrows/Touch in play mode)
+  let ix = 0, iy = 0;
+  if (!playing) {
+    const target = enemies[0];
+    if (target) {
+      const dx = target.x - player.x, dy = target.y - player.y;
+      const d = Math.hypot(dx, dy) || 1;
+      ix = dx / d; iy = dy / d;
+      if (d < 170 && player.dashEnergy >= 60) performDashSlash(dx / d, dy / d);
+    }
+  } else {
+    if (keys.ArrowLeft || keys.KeyA) ix -= 1;
+    if (keys.ArrowRight || keys.KeyD) ix += 1;
+    if (keys.ArrowUp || keys.KeyW) iy -= 1;
+    if (keys.ArrowDown || keys.KeyS) iy += 1;
+    if (ix === 0 && iy === 0 && pointerDown) {
+      const dx = mouseX - player.x, dy = mouseY - player.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 24) { ix = dx / d; iy = dy / d; }
+    }
+  }
+  const mag = Math.hypot(ix, iy);
+  if (mag > 0.01) {
+    ix /= mag; iy /= mag;
+    player.facing = Math.atan2(iy, ix);
+  }
+  player.vx += (ix * 330 - player.vx) * Math.min(1, dt * 11);
+  player.vy += (iy * 330 - player.vy) * Math.min(1, dt * 11);
+  player.x = Math.max(32, Math.min(W - 32, player.x + player.vx * dt));
+  player.y = Math.max(84, Math.min(H - 102, player.y + player.vy * dt));
+  player.dashEnergy = Math.min(100, player.dashEnergy + dt * 36);
+  if (player.invuln > 0) player.invuln -= dt;
+  if (player.dashTimer > 0) player.dashTimer -= dt;
+
+  // Verlet flowing scarf physics
+  player.scarf[0].x = player.x;
+  player.scarf[0].y = player.y - 4;
+  for (let i = 1; i < player.scarf.length; i++) {
+    const prev = player.scarf[i - 1];
+    const cur = player.scarf[i];
+    cur.x -= 45 * dt; // cyber wind
+    cur.y += Math.sin(elapsed * 8 + i * 0.7) * 28 * dt;
+    const dx = cur.x - prev.x, dy = cur.y - prev.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const seg = 6.5;
+    if (d > seg) {
+      cur.x = prev.x + (dx / d) * seg;
+      cur.y = prev.y + (dy / d) * seg;
+    }
+  }
+
+  // Update Enemies
+  for (const en of enemies) {
+    const dx = player.x - en.x, dy = player.y - en.y;
+    const d = Math.hypot(dx, dy) || 1;
+    en.aimAngle = Math.atan2(dy, dx);
+    const spd = (en.kind === "dasher" ? 145 : en.isBoss ? 78 : 88) * CFG.difficulty;
+    const keepDist = en.kind === "sniper" ? 210 : en.isBoss ? 160 : 75;
+    if (d > keepDist) {
+      en.x += (dx / d) * spd * dt;
+      en.y += (dy / d) * spd * dt;
+    }
+    en.cd -= dt;
+    if (en.cd < 0.45 && en.cd > 0) en.telegraph = 1 - en.cd / 0.45;
+    else en.telegraph = 0;
+
+    if (en.cd <= 0) {
+      en.cd = (en.isBoss ? 1.15 : en.kind === "sniper" ? 2.1 : 1.75) / CFG.difficulty;
+      const spread = en.isBoss ? [-0.3, 0, 0.3] : [0];
+      for (const off of spread) {
+        const a = en.aimAngle + off;
+        const bSpd = en.kind === "sniper" ? 410 : 285;
+        bullets.push({ x: en.x, y: en.y, vx: Math.cos(a) * bSpd, vy: Math.sin(a) * bSpd, reflected: false, life: 3.0 });
+      }
+    }
+  }
+
+  // Update Bullets
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    let rm = b.life <= 0 || b.x < -30 || b.x > W + 30 || b.y < -30 || b.y > H + 30;
+    if (!rm && b.reflected) {
+      for (let j = enemies.length - 1; j >= 0; j--) {
+        const en = enemies[j];
+        if (Math.hypot(b.x - en.x, b.y - en.y) < en.r + 12) {
+          rm = true;
+          en.hp -= 2;
+          spawnParticles(en.x, en.y, CFG.secondary, 16, 360);
+          if (en.hp <= 0) {
+            combo += 2; comboTimer = 4.0;
+            const pts = 500 * Math.max(1, combo);
+            score += pts;
+            addPopup(en.x, en.y - 16, `DEFLECT KILL +${pts}`, CFG.secondary);
+            enemies.splice(j, 1);
+            audio.playKill(combo);
+          }
+          break;
+        }
+      }
+    } else if (!rm && !b.reflected && playing && player.invuln <= 0) {
+      if (Math.hypot(b.x - player.x, b.y - player.y) < 16) {
+        rm = true;
+        player.hp = Math.max(0, player.hp - 18);
+        player.invuln = 0.7;
+        combo = 0;
+        shake = 14;
+        flashAlpha = 0.28;
+        spawnParticles(player.x, player.y, "#ff4d6d", 14, 280);
+        P1.setLives(Math.max(1, Math.ceil(player.hp / 34)));
+        if (player.hp <= 0) {
+          playing = false;
+          hudEl.classList.remove("show");
+          P1.setScore(Math.floor(score));
+          P1.gameOver(`Fallen on Wave ${wave} in ${CFG.title}`);
+        }
+      }
+    }
+    if (rm) bullets.splice(i, 1);
+  }
+
+  if (enemies.length === 0) {
+    wave += 1;
+    spawnWave(wave);
+    if (playing) {
+      player.hp = Math.min(100, player.hp + 18);
+      score += 400 * wave;
+      P1.setWave(wave);
+      addPopup(W * 0.5, H * 0.36, `WAVE ${wave}`, "#fde047");
+    }
+  }
+
+  if (comboTimer > 0) {
+    comboTimer -= dt;
+    if (comboTimer <= 0) combo = 0;
+  }
+
+  // Update VFX
+  for (let i = afterimages.length - 1; i >= 0; i--) {
+    afterimages[i].alpha -= dt * 3.2;
+    if (afterimages[i].alpha <= 0) afterimages.splice(i, 1);
+  }
+  for (let i = slashes.length - 1; i >= 0; i--) {
+    slashes[i].life -= dt;
+    if (slashes[i].life <= 0) slashes.splice(i, 1);
+  }
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.94; p.vy *= 0.94; p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (let i = popups.length - 1; i >= 0; i--) {
+    popups[i].y -= 36 * dt; popups[i].life -= dt;
+    if (popups[i].life <= 0) popups.splice(i, 1);
+  }
+  for (const r of rain) {
+    r.y += (r.spd * dt) / H;
+    r.x -= (90 * dt) / W;
+    if (r.y > 1) { r.y = -0.05; r.x = Math.random(); }
+    if (r.x < 0) r.x += 1;
+  }
+
+  shake = Math.max(0, shake - dt * 32);
+  flashAlpha = Math.max(0, flashAlpha - dt * 1.4);
+
+  if (playing) {
+    const rank = combo >= 20 ? "SSS" : combo >= 14 ? "SS" : combo >= 9 ? "S" : combo >= 6 ? "A" : combo >= 3 ? "B" : combo >= 1 ? "C" : "D";
+    rankLetter.textContent = rank;
+    comboTxt.textContent = `${combo} HIT COMBO`;
+    hpBar.style.transform = `scaleX(${player.hp / 100})`;
+    hpTxt.textContent = String(Math.round(player.hp));
+    dashBar.style.transform = `scaleX(${player.dashEnergy / 100})`;
+    dashTxt.textContent = player.dashEnergy >= 26 ? "READY" : "CHARGING";
+    scoreNum.textContent = Math.floor(score).toLocaleString();
+    waveTxt.textContent = `WAVE ${wave}`;
+
+    hudSync += dt;
+    if (hudSync > 0.16) {
+      hudSync = 0;
+      P1.setScore(Math.floor(score));
+      P1.setWave(wave);
+      P1.setCombo(Math.max(1, combo));
+      P1.setEnergy(Math.round(player.dashEnergy));
+    }
+  }
+
+  render();
+}
+
+function render() {
+  ctx.save();
+  if (shake > 0.2) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+
+  // Sky Gradient + Crimson Moon
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, CFG.bgTop);
+  sky.addColorStop(0.62, CFG.bgBottom);
+  sky.addColorStop(1, CFG.floorColor);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  // Glowing Moon
+  const moonX = W * 0.5, moonY = H * 0.28;
+  const mGrd = ctx.createRadialGradient(moonX, moonY, 10, moonX, moonY, 160);
+  mGrd.addColorStop(0, CFG.moonColor);
+  mGrd.addColorStop(0.32, CFG.moonColor + "55");
+  mGrd.addColorStop(1, "transparent");
+  ctx.fillStyle = mGrd;
+  ctx.beginPath(); ctx.arc(moonX, moonY, 160, 0, Math.PI * 2); ctx.fill();
+
+  // Parallax Cyber-Temple Skyline
+  const horizonY = H * 0.44;
+  for (const b of buildings) {
+    const bx = b.x * W, bw = b.w * W, bh = b.h * H;
+    ctx.fillStyle = "rgba(8, 9, 18, 0.85)";
+    ctx.fillRect(bx, horizonY - bh, bw, bh);
+    ctx.fillStyle = b.lit + "44";
+    ctx.fillRect(bx + 3, horizonY - bh + 5, bw - 6, 3);
+  }
+
+  // Wet Courtyard Grid & Neon Reflection Floor
+  ctx.fillStyle = CFG.floorColor;
+  ctx.fillRect(0, horizonY, W, H - horizonY);
+  ctx.strokeStyle = CFG.accent + "1f";
+  ctx.lineWidth = 1;
+  for (let y = horizonY; y < H; y += 44) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  for (let x = 0; x < W; x += 68) {
+    ctx.beginPath(); ctx.moveTo(x, horizonY); ctx.lineTo(x, H); ctx.stroke();
+  }
+
+  // Afterimage Ghosts
+  for (const g of afterimages) {
+    ctx.fillStyle = CFG.accent;
+    ctx.globalAlpha = g.alpha * 0.45;
+    ctx.beginPath(); ctx.arc(g.x, g.y, 13, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Katana Slash Arcs
+  for (const s of slashes) {
+    const t = s.life / s.maxLife;
+    ctx.save();
+    ctx.strokeStyle = s.color;
+    ctx.shadowColor = s.color;
+    ctx.shadowBlur = 22;
+    ctx.lineWidth = 10 * t;
+    ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); ctx.stroke();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 3 * t;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Enemies & Sniper Telegraph Sightlines
+  for (const en of enemies) {
+    if (en.telegraph > 0) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 46, 99, ${0.25 + en.telegraph * 0.7})`;
+      ctx.lineWidth = 1.5 + en.telegraph * 2;
+      ctx.beginPath();
+      ctx.moveTo(en.x, en.y);
+      ctx.lineTo(en.x + Math.cos(en.aimAngle) * 320, en.y + Math.sin(en.aimAngle) * 320);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.translate(en.x, en.y);
+    ctx.shadowColor = en.isBoss ? "#f59e0b" : CFG.accent;
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = en.isBoss ? "#1c1226" : "#151624";
+    ctx.strokeStyle = en.isBoss ? "#fbbf24" : CFG.accent;
+    ctx.lineWidth = en.isBoss ? 3.5 : 2.5;
+    ctx.beginPath();
+    const sides = en.isBoss ? 6 : en.kind === "sniper" ? 3 : 4;
+    for (let k = 0; k < sides; k++) {
+      const a = en.aimAngle + (k / sides) * Math.PI * 2;
+      const px = Math.cos(a) * en.r, py = Math.sin(a) * en.r;
+      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    if (en.hp < en.maxHp) {
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillRect(-en.r, -en.r - 12, en.r * 2, 4);
+      ctx.fillStyle = CFG.accent;
+      ctx.fillRect(-en.r, -en.r - 12, (en.r * 2) * (en.hp / en.maxHp), 4);
+    }
+    ctx.restore();
+  }
+
+  // Bullets
+  for (const b of bullets) {
+    ctx.save();
+    const col = b.reflected ? CFG.secondary : "#ff5277";
+    ctx.fillStyle = "#ffffff";
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.reflected ? 6.5 : 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Player Verlet Flowing Scarf
+  ctx.save();
+  ctx.strokeStyle = CFG.scarfColor;
+  ctx.shadowColor = CFG.scarfColor;
+  ctx.shadowBlur = 14;
+  ctx.lineWidth = 6;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  player.scarf.forEach((pt, idx) => {
+    if (idx === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+  });
+  ctx.stroke();
+  ctx.restore();
+
+  // Cyber Ronin Player Silhouette
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.shadowColor = CFG.secondary;
+  ctx.shadowBlur = 20;
+  ctx.fillStyle = "#0e101c";
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // Glowing Visor & Katana Blade
+  ctx.rotate(player.facing);
+  ctx.fillStyle = CFG.secondary;
+  ctx.fillRect(3, -5, 7, 10);
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(8, 6); ctx.lineTo(28, 12); ctx.stroke();
+  ctx.restore();
+
+  // Particles
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Floating Popups
+  ctx.font = "800 13px ui-sans-serif, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  for (const pop of popups) {
+    ctx.globalAlpha = Math.max(0, pop.life / pop.maxLife);
+    ctx.fillStyle = pop.color;
+    ctx.fillText(pop.text, pop.x, pop.y);
+  }
+  ctx.globalAlpha = 1;
+
+  // Rain Streaks
+  if (CFG.rain) {
+    ctx.strokeStyle = "rgba(180, 220, 255, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const r of rain) {
+      const rx = r.x * W, ry = r.y * H;
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 4, ry + r.len);
+    }
+    ctx.stroke();
+  }
+
+  if (flashAlpha > 0.01) {
+    ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

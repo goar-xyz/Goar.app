@@ -2,432 +2,412 @@ import type { Game3DBlueprint } from "../engine3d/types";
 
 export const SOLARIS_DRIFT_BLUEPRINT: Game3DBlueprint = {
   title: "Solaris Drift",
-  tagline: "Thread sunlit canyon arches at supersonic anti-gravity speeds",
+  tagline: "Thread crimson hover-pods along a golden sandstone canyon viaduct at 320 km/h",
   genre: "racer",
   lighting: "golden-dusk",
-  creator: "ThreeForge Studio",
-  heroName: "Valkyrie S-9",
+  creator: "Player One Studio",
+  heroName: "Helios MK-IV Pod",
   heroSpec:
-    "Clearcoat amber-gold anti-gravity hover-racer with twin forward nacelles, tinted cockpit canopy, chrome intakes, and glowing cyan ion thrusters",
+    "Crimson and brushed-gold twin-nacelle hover-pod with glowing amber engine vents and dual plasma ribbon trails",
   worldSpec:
-    "Endless sunset sandstone canyon highway lined with sculpted desert mesas, illuminated checkpoint arches, and horizon-faded mesa ridges",
+    "Curving elevated sandstone canyon viaduct with red-rock mesas, volumetric golden-hour sky, desert spires, and rival pod racers",
   enemies: [
     {
-      name: "Traffic Hauler",
-      visual: "Armored obsidian hover-drone with amber hazard ring",
-      behavior: "Cruises lanes ahead and forces high-speed chicane dodges",
+      name: "Apex Rival Pods",
+      visual: "Obsidian-and-teal twin-thruster rival pods banking across overtaking lanes",
+      behavior: "Follow spline look-ahead lanes and weave dynamically as you draft and overtake",
     },
     {
-      name: "Pylon Barrier",
-      visual: "Twin metallic roadblock pylons with pulsing crimson beam",
-      behavior: "Spans two lanes in higher waves, requiring precision lane weaving or phase shield",
+      name: "Canyon Laser Pylons",
+      visual: "High-visibility industrial barrier drones guarding apex turns",
+      behavior: "Telegraph lane hazards that shatter your shield unless dodged or blasted with Overdrive",
     },
   ],
-  collectible: "Solar Core Shards",
-  signatureMechanic: "Shift: Phase Shield absorbs impact · Space: Ion Turbo Boost with FOV kick",
-  controlsSummary: "A / D or Arrows to steer · Space / W for Turbo Boost · Shift for Phase Shield",
-  objective: "Thread energy gates, collect solar shards, and push your speed multiplier to the limit",
-  accentColor: "#f59e0b",
-  secondaryColor: "#38bdf8",
+  collectible: "Solar Overdrive Gates & Amber Boost Shards",
+  signatureMechanic: "Apex Hover-Drift & Plasma Overdrive Boost",
+  controlsSummary: "A/D or Left/Right Steer · Space or Shift Plasma Overdrive",
+  objective: "Chain overtake combos and boost gates to push past 360 km/h",
+  accentColor: "#ef4444",
+  secondaryColor: "#f59e0b",
 };
 
 export const SOLARIS_DRIFT_SOURCE = `function createGame(ctx) {
-  const { THREE, scene, studio, hud, blueprint } = ctx;
+  const { THREE, scene, studio, hud, blueprint, sdk } = ctx;
   const { palette } = studio.setupLighting(blueprint.lighting || "golden-dusk");
-  const accent = blueprint.accentColor || palette.accentHex;
-  const secondary = blueprint.secondaryColor || palette.secondaryHex;
+  studio.postFx.configure({ grade: "golden-cinema", bloomStrength: 0.44, vignette: 0.34, warmth: 0.14 });
+  studio.audio.setSoundscape("city-dusk", 0.2);
 
-  // Endless desert floor extending to horizon fog
-  const desertTex = studio.textures.sandstone(24, 24);
-  const desertFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(360, 420),
-    new THREE.MeshStandardMaterial({ map: desertTex, roughness: 0.92, metalness: 0.04 })
-  );
-  desertFloor.rotation.x = -Math.PI / 2;
-  desertFloor.position.set(0, -0.05, -80);
-  desertFloor.receiveShadow = true;
-  scene.add(desertFloor);
+  studio.shaders.createVolumetricSky({
+    timeOfDay: 17.6,
+    cloudDensity: 0.46,
+    starIntensity: 0.12,
+    topColor: "#1d3557",
+    horizonColor: "#fb923c",
+    sunColor: "#fde047",
+  });
 
-  // Elevated anti-gravity highway deck with scrolling asphalt texture
-  const roadTex = studio.textures.asphalt(1, 14);
-  const roadWidth = 17;
-  const roadLen = 260;
-  const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(roadWidth, roadLen),
-    new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.56, metalness: 0.12 })
-  );
-  road.rotation.x = -Math.PI / 2;
-  road.position.set(0, 0.02, -90);
-  road.receiveShadow = true;
-  scene.add(road);
+  // Curving elevated canyon viaduct road
+  const road = studio.worldCraft.createProceduralRoad({
+    style: "highway",
+    width: 16,
+    length: 220,
+    segments: 76,
+    curveAmplitude: 13.5,
+    accentHex: blueprint.accentColor || "#ef4444",
+    includeLamps: true,
+  });
 
-  // Brushed titanium highway curbs with accent guide rails
-  const railMat = studio.materials.metal("#2d3544", 0.35, 0.78);
-  const glowRailMat = studio.materials.emissive(accent, 1.45);
-  for (const side of [-1, 1]) {
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.42, roadLen), railMat);
-    curb.position.set(side * (roadWidth * 0.5 + 0.32), 0.21, -90);
-    curb.receiveShadow = true;
-    scene.add(curb);
-
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, roadLen), glowRailMat);
-    rail.position.set(side * (roadWidth * 0.5 + 0.05), 0.46, -90);
-    scene.add(rail);
-  }
-
-  // Natural sandstone canyon mesas flanking the highway (scrolling scenic perimeter)
-  const mesaMat = new THREE.MeshStandardMaterial({
-    map: studio.textures.sandstone(3, 2),
-    color: "#b06844",
+  // Sculpted sandstone canyon floor & distant red-rock mesas
+  const canyonFloorMat = new THREE.MeshStandardMaterial({
+    map: studio.textures.sandstone(22, 22),
+    color: "#c26d3a",
     roughness: 0.9,
     metalness: 0.04,
+  });
+  const canyonFloor = new THREE.Mesh(new THREE.PlaneGeometry(360, 360), canyonFloorMat);
+  canyonFloor.rotation.x = -Math.PI / 2;
+  canyonFloor.position.y = -4.2;
+  canyonFloor.receiveShadow = true;
+  scene.add(canyonFloor);
+
+  studio.shaders.createInstancedBiome({
+    kind: "basalt-rocks",
+    count: 95,
+    radius: 115,
+    innerClearRadius: 24,
+    heightAt: () => -4.2,
+    primaryColor: "#9a4b26",
+    accentColor: "#d97742",
+    windStrength: 0.02,
+  });
+
+  // Towering sandstone mesas framing the horizon
+  const mesaMat = new THREE.MeshStandardMaterial({
+    map: studio.textures.sandstone(4, 3),
+    color: "#b4532a",
+    roughness: 0.88,
     flatShading: true,
   });
+  const mesaSpecs = [
+    [-46, -55, 16, 26], [52, -72, 19, 32], [-64, -110, 24, 38],
+    [60, -125, 22, 34], [-42, -165, 18, 28], [48, -170, 20, 30],
+  ];
   const mesas = [];
-  for (let i = 0; i < 28; i++) {
-    const side = i % 2 === 0 ? -1 : 1;
-    const h = 8 + (i % 5) * 5.2;
-    const rTop = 3.2 + (i % 4) * 1.4;
-    const rBot = rTop + 3.8;
-    const mesa = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, 7), mesaMat);
-    mesa.position.set(
-      side * (16 + (i % 4) * 9.5),
-      h * 0.5 - 0.5,
-      20 - i * 10
-    );
-    mesa.rotation.y = i * 1.1;
-    mesa.castShadow = true;
-    mesa.receiveShadow = true;
-    scene.add(mesa);
-    mesas.push(mesa);
+  for (let i = 0; i < mesaSpecs.length; i++) {
+    const [mx, mz, mr, mh] = mesaSpecs[i];
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(mr * 0.65, mr, mh, 7), mesaMat);
+    m.position.set(mx, mh * 0.5 - 4.2, mz);
+    scene.add(m);
+    mesas.push(m);
   }
 
-  // Hero composite hover-racer
-  const player = studio.prefabs.createHoverRacer(accent, secondary);
-  const playerShadow = studio.createContactShadow(1.65);
-  player.add(playerShadow);
+  studio.vfx.createGpuParticleField({
+    kind: "embers",
+    count: 160,
+    spread: 64,
+    height: 20,
+    color: "#fbbf24",
+    speed: 2.2,
+    size: 0.34,
+  });
 
-  // Energy shield sphere around hero
-  const shieldMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(2.05, 20, 14),
-    new THREE.MeshBasicMaterial({
-      color: secondary,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.0,
-    })
-  );
-  shieldMesh.position.y = 0.72;
-  player.add(shieldMesh);
-  scene.add(player);
+  // Hero twin-nacelle hover-pod + spring suspension + dual plasma ribbon trails
+  const hero = studio.prefabs.createHoverRacer(blueprint.accentColor || "#ef4444", blueprint.secondaryColor || "#f59e0b");
+  const heroShadow = studio.createContactShadow(1.65);
+  scene.add(hero, heroShadow);
+  const hoverRig = studio.behaviors.createHoverSpringRig({ restHeight: 1.05, stiffness: 40, damping: 7.5, maxBank: 0.48, maxPitch: 0.18 });
+  const trailL = studio.vfx.createMotionTrail({ maxPoints: 26, width: 0.38, color: blueprint.secondaryColor || "#f59e0b", opacity: 0.82 });
+  const trailR = studio.vfx.createMotionTrail({ maxPoints: 26, width: 0.38, color: blueprint.accentColor || "#ef4444", opacity: 0.82 });
 
-  // Pooled road entities: obstacles, shards, energy gates
-  const lanes = [-5.6, -1.9, 1.9, 5.6];
-  const obstacles = [];
-  const shards = [];
+  // Rival AI Pod Racing Pack
+  const rivalColors = [
+    ["#0f172a", "#38bdf8"],
+    ["#f8fafc", "#f97316"],
+    ["#1e293b", "#a855f7"],
+    ["#064e3b", "#34d399"],
+  ];
+  const rivalEntries = rivalColors.map((pair, idx) => {
+    const mesh = studio.prefabs.createHoverRacer(pair[0], pair[1]);
+    scene.add(mesh);
+    studio.motion.popIn(mesh, idx * 80, 1);
+    return {
+      mesh,
+      laneOffset: (idx % 2 === 0 ? -1 : 1) * (2.6 + (idx % 3) * 1.4),
+      baseSpeed: 33 + idx * 3.2,
+      zStart: -36 - idx * 42,
+    };
+  });
+  const podAI = studio.systems.createPodRaceAI({
+    racers: rivalEntries,
+    roadWidth: road.width,
+    loopLength: 210,
+    curveX: (z) => road.curveX(z),
+    elevationY: (z) => road.elevationY(z),
+    tangentAngle: (z) => road.tangentAngle(z),
+  });
+
+  // Boost Energy Gates & Collectible Shards
   const gates = [];
+  for (let i = 0; i < 4; i++) {
+    const g = studio.prefabs.createEnergyGate(blueprint.secondaryColor || "#f59e0b");
+    scene.add(g);
+    gates.push({ mesh: g, relZ: -45 - i * 54, lane: (i % 2 === 0 ? -3.4 : 3.4), cleared: false });
+  }
 
+  const shards = [];
   for (let i = 0; i < 10; i++) {
-    const drone = studio.prefabs.createGuardianDrone("#ef4444", "#f97316");
-    drone.add(studio.createContactShadow(1.2));
-    drone.position.set(lanes[i % lanes.length], 0, -45 - i * 24);
-    scene.add(drone);
-    obstacles.push({ mesh: drone, hit: false, phase: i * 1.3 });
+    const s = studio.prefabs.createCollectibleShard(blueprint.secondaryColor || "#fbbf24");
+    studio.animator.attach(s, "hoverBob", { amplitude: 0.25, speed: 3.6, phase: i });
+    scene.add(s);
+    shards.push({ mesh: s, relZ: -20 - i * 20, lane: Math.sin(i * 1.7) * 5.2, active: true });
   }
 
-  for (let i = 0; i < 12; i++) {
-    const shard = studio.prefabs.createCollectibleShard(secondary);
-    shard.position.set(lanes[(i * 3) % lanes.length], 0.1, -30 - i * 18);
-    scene.add(shard);
-    shards.push({ mesh: shard, collected: false });
-  }
+  // Reusable scratch vectors (zero GC in update)
+  const vHeroPos = new THREE.Vector3();
+  const vTrailL = new THREE.Vector3();
+  const vTrailR = new THREE.Vector3();
+  const vAttractCenter = new THREE.Vector3(0, 1.5, -18);
 
-  for (let i = 0; i < 3; i++) {
-    const gate = studio.prefabs.createEnergyGate(accent);
-    gate.position.set(0, 0, -75 - i * 78);
-    scene.add(gate);
-    gates.push({ mesh: gate, passed: false });
-  }
-
-  // Pre-allocated vectors (zero GC in loop)
-  const _camOffset = new THREE.Vector3(0, 4.4, 9.2);
-  const _camLook = new THREE.Vector3(0, 1.2, -14);
-  const _attractCenter = new THREE.Vector3(0, 1.1, 0);
-  const _fxPos = new THREE.Vector3();
-
-  let elapsed = 0;
+  let laneX = 0;
+  let laneVel = 0;
+  let speed = 46;
+  let scrollZ = 0;
+  let energy = 100;
   let score = 0;
   let lives = 3;
   let wave = 1;
   let combo = 1;
-  let energy = 100;
-  let invulnTimer = 0;
-  let shieldTimer = 0;
-  let playerX = 0;
-  let playerVx = 0;
-  let speed = 42;
-  let distAcc = 0;
+  let comboTimer = 0;
+  let invuln = 0;
+  let elapsed = 0;
 
-  function respawnObstacle(o, minZ) {
-    o.hit = false;
-    o.mesh.visible = true;
-    const lane = lanes[Math.floor(Math.random() * lanes.length)];
-    o.mesh.position.set(lane, 0, minZ - 18 - Math.random() * 26);
-  }
-
-  function respawnShard(s, minZ) {
-    s.collected = false;
-    s.mesh.visible = true;
-    const lane = lanes[Math.floor(Math.random() * lanes.length)];
-    s.mesh.position.set(lane, 0.1, minZ - 14 - Math.random() * 22);
-  }
-
-  function reset() {
+  function resetRun() {
+    laneX = 0;
+    laneVel = 0;
+    speed = 46;
+    scrollZ = 0;
+    energy = 100;
     score = 0;
     lives = 3;
     wave = 1;
     combo = 1;
-    energy = 100;
-    invulnTimer = 0;
-    shieldTimer = 0;
-    playerX = 0;
-    playerVx = 0;
-    speed = 42;
-    distAcc = 0;
-    player.position.set(0, 0, 0);
-    player.rotation.set(0, 0, 0);
-    obstacles.forEach((o, i) => {
-      o.hit = false;
-      o.mesh.visible = true;
-      o.mesh.position.set(lanes[i % lanes.length], 0, -50 - i * 24);
+    comboTimer = 0;
+    invuln = 0;
+    podAI.reset();
+    trailL.clear();
+    trailR.clear();
+    gates.forEach((g, i) => {
+      g.relZ = -45 - i * 54;
+      g.cleared = false;
     });
     shards.forEach((s, i) => {
-      s.collected = false;
+      s.relZ = -20 - i * 20;
+      s.active = true;
       s.mesh.visible = true;
-      s.mesh.position.set(lanes[(i + 1) % lanes.length], 0.1, -34 - i * 19);
     });
-    gates.forEach((g, i) => {
-      g.passed = false;
-      g.mesh.position.set(0, 0, -80 - i * 80);
-    });
-    studio.particles.clear();
     hud.setScore(0);
     hud.setLives(3);
     hud.setWave(1);
     hud.setCombo(1);
     hud.setEnergy(100);
-    hud.setSpeed(180);
+    hud.setSpeed(Math.round(speed * 5.6));
   }
 
-  function update(dt, input, mode) {
-    const step = Math.min(dt, 0.05);
-    elapsed += step;
+  resetRun();
 
-    const boosting = mode === "playing" && (input.action || input.up) && energy > 8;
-    const braking = mode === "playing" && input.down;
+  return {
+    update(dt, input, mode) {
+      const step = Math.min(dt, 0.05);
+      elapsed += step;
 
-    if (mode === "playing" && input.specialPressed && energy >= 45 && shieldTimer <= 0) {
-      energy = Math.max(0, energy - 45);
-      shieldTimer = 3.2;
-      studio.audio.play("shield");
-      studio.particles.ring(player.position, secondary, 4.5);
-      hud.toast("Phase Shield Active");
-    }
+      const isPlaying = mode === "playing";
+      const analogX = typeof input.moveX === "number" ? input.moveX : 0;
+      const steerInput = isPlaying
+        ? Math.abs(analogX) > 0.02
+          ? analogX
+          : (input.right ? 1 : 0) - (input.left ? 1 : 0)
+        : Math.sin(elapsed * 0.95) * 0.55;
+      const boosting = isPlaying ? Boolean((input.action || input.special) && energy > 5) : false;
 
-    if (shieldTimer > 0) shieldTimer = Math.max(0, shieldTimer - step);
-    if (invulnTimer > 0) invulnTimer = Math.max(0, invulnTimer - step);
-
-    const baseSpeed = 42 + (wave - 1) * 6.5;
-    const targetSpeed =
-      mode === "gameover"
-        ? 6
-        : boosting
-        ? baseSpeed + 26
-        : braking
-        ? Math.max(24, baseSpeed - 14)
-        : baseSpeed;
-
-    speed = THREE.MathUtils.damp(speed, targetSpeed, 5, step);
-    if (boosting) {
-      energy = Math.max(0, energy - 26 * step);
-    } else if (mode === "playing") {
-      energy = Math.min(100, energy + 15 * step);
-    }
-
-    // Steering (autopilot weave during attract mode)
-    let steerDir = 0;
-    if (mode === "playing") {
-      if (input.left) steerDir -= 1;
-      if (input.right) steerDir += 1;
-    } else if (mode === "attract") {
-      let desiredX = Math.sin(elapsed * 0.75) * 4.5;
-      for (const o of obstacles) {
-        if (o.mesh.position.z > -32 && o.mesh.position.z < 2) {
-          if (Math.abs(o.mesh.position.x - playerX) < 2.6) {
-            desiredX = o.mesh.position.x > 0 ? -4.8 : 4.8;
-          }
-        }
-      }
-      steerDir = THREE.MathUtils.clamp((desiredX - playerX) * 0.45, -1, 1);
-    }
-
-    const targetVx = steerDir * 19.5;
-    playerVx = THREE.MathUtils.damp(playerVx, targetVx, 11, step);
-    playerX = THREE.MathUtils.clamp(playerX + playerVx * step, -6.9, 6.9);
-
-    player.position.x = playerX;
-    player.position.y = 0.22 + Math.sin(elapsed * 5.2) * 0.08;
-    player.rotation.z = THREE.MathUtils.damp(player.rotation.z, -playerVx * 0.028, 10, step);
-    player.rotation.y = THREE.MathUtils.damp(player.rotation.y, -playerVx * 0.012, 10, step);
-
-    // Thruster scale pulse
-    player.traverse((child) => {
-      if (child.name === "thruster") {
-        child.scale.z = boosting ? 1.85 + Math.sin(elapsed * 40) * 0.3 : 1.0 + Math.sin(elapsed * 20) * 0.12;
-      }
-    });
-
-    // Shield visual
-    shieldMesh.material.opacity = shieldTimer > 0 ? 0.35 + Math.sin(elapsed * 18) * 0.12 : 0;
-    shieldMesh.rotation.y += step * 2.2;
-
-    // Invulnerability blink
-    player.visible = invulnTimer <= 0 || Math.floor(elapsed * 18) % 2 === 0;
-
-    // Scroll textures and canyon mesas
-    roadTex.offset.y += speed * step * 0.055;
-    desertTex.offset.y += speed * step * 0.018;
-
-    for (const mesa of mesas) {
-      mesa.position.z += speed * step;
-      if (mesa.position.z > 32) {
-        mesa.position.z -= 280;
-      }
-    }
-
-    // Update gates
-    for (const g of gates) {
-      g.mesh.position.z += speed * step;
-      if (!g.passed && g.mesh.position.z > 0) {
-        g.passed = true;
-        if (mode === "playing") {
-          score += 60 * combo;
+      if (boosting) {
+        energy = Math.max(0, energy - step * 34);
+        if (input.actionPressed || input.specialPressed) {
           studio.audio.play("boost");
-          studio.particles.ring(player.position, accent, 5.2);
-          hud.setScore(score);
+          studio.postFx.pulseChromatic(0.008);
+          studio.motion.spring(hero.scale, { z: [1.14, 1], x: [0.92, 1] }, { stiffness: 320, damping: 16 });
         }
+      } else {
+        energy = Math.min(100, energy + step * 14);
       }
-      if (g.mesh.position.z > 24) {
-        g.passed = false;
-        g.mesh.position.z -= 240;
+
+      const targetSpeed = (boosting ? 76 : 48 + Math.min(20, wave * 2.4));
+      speed = THREE.MathUtils.damp(speed, targetSpeed, 4.5, step);
+      scrollZ -= speed * step;
+      road.update(scrollZ);
+
+      laneVel = THREE.MathUtils.damp(laneVel, steerInput * 19.5, 9.5, step);
+      laneX = THREE.MathUtils.clamp(laneX + laneVel * step, -6.2, 6.2);
+
+      const roadX = road.curveX(0);
+      const roadY = road.elevationY(0);
+      const roadYaw = road.tangentAngle(0);
+      const hover = hoverRig.step(step, roadY, steerInput, boosting ? 1 : 0, Math.min(1, speed / 76));
+
+      hero.position.set(roadX + laneX, hover.height, 0);
+      hero.rotation.set(hover.pitch, roadYaw - steerInput * 0.12, hover.roll);
+      heroShadow.position.set(hero.position.x, roadY + 0.06, 0);
+
+      vTrailL.set(hero.position.x - 0.85, hero.position.y + 0.25, 1.8);
+      vTrailR.set(hero.position.x + 0.85, hero.position.y + 0.25, 1.8);
+      trailL.push(vTrailL);
+      trailR.push(vTrailR);
+
+      // Update Rival AI Pods
+      podAI.update(step, speed, laneX);
+      const rivalPositions = podAI.getPositions();
+
+      if (invuln > 0) {
+        invuln -= step;
+        hero.visible = Math.floor(invuln * 18) % 2 === 0;
+      } else {
+        hero.visible = true;
       }
-    }
 
-    // Update collectible shards
-    for (const s of shards) {
-      s.mesh.position.z += speed * step;
-      s.mesh.rotation.y += step * 2.6;
-      if (!s.collected && Math.abs(s.mesh.position.z) < 2.1 && Math.abs(s.mesh.position.x - playerX) < 1.85) {
-        s.collected = true;
-        s.mesh.visible = false;
-        _fxPos.copy(s.mesh.position).setY(1.0);
-        studio.particles.burst(_fxPos, secondary, 14, 9);
-        if (mode === "playing") {
-          combo = Math.min(8, combo + 1);
-          score += 50 * combo;
-          energy = Math.min(100, energy + 14);
-          studio.audio.play("coin");
-          hud.setScore(score);
-          hud.setCombo(combo);
-        }
-      }
-      if (s.mesh.position.z > 20) {
-        respawnShard(s, -195);
-      }
-    }
-
-    // Update obstacle drones
-    for (const o of obstacles) {
-      o.mesh.position.z += (speed - 10) * step;
-      o.mesh.position.y = Math.sin(elapsed * 4 + o.phase) * 0.16;
-      const gyro = o.mesh.getObjectByName("gyro");
-      if (gyro) gyro.rotation.z += step * 3.5;
-
-      if (
-        !o.hit &&
-        mode === "playing" &&
-        Math.abs(o.mesh.position.z) < 2.2 &&
-        Math.abs(o.mesh.position.x - playerX) < 1.75
-      ) {
-        o.hit = true;
-        o.mesh.visible = false;
-        _fxPos.copy(o.mesh.position).setY(1.0);
-        studio.particles.burst(_fxPos, "#ef4444", 24, 12);
-
-        if (shieldTimer > 0) {
-          score += 120;
-          studio.audio.play("explosion");
-          studio.cameraRig.shake(0.35);
-          hud.setScore(score);
-          hud.toast("Shield Shatter +120");
-        } else if (invulnTimer <= 0) {
-          lives -= 1;
+      if (comboTimer > 0) {
+        comboTimer -= step;
+        if (comboTimer <= 0) {
           combo = 1;
-          invulnTimer = 1.6;
-          studio.audio.play("hit");
-          studio.cameraRig.shake(0.75);
-          hud.setLives(lives);
           hud.setCombo(1);
-          if (lives <= 0) {
-            studio.audio.play("gameover");
-            hud.gameOver("Hull integrity depleted in Solaris Canyon");
+        }
+      }
+
+      // Check Rival Overtakes & Collisions
+      for (let i = 0; i < rivalPositions.length; i++) {
+        const rp = rivalPositions[i];
+        const dx = Math.abs(rp.x - hero.position.x);
+        const dz = Math.abs(rp.z - hero.position.z);
+        if (isPlaying && invuln <= 0 && dx < 1.9 && dz < 2.6) {
+          if (boosting) {
+            score += 180 * combo;
+            studio.particles.burst(rp, "#fbbf24", 18, 12);
+            studio.audio.play("explosion");
+            studio.hitStop(0.05);
+            studio.cameraRig.shake(0.32);
+            studio.postFx.pulseChromatic(0.011);
+            hud.toast("OVERDRIVE SLAM +" + 180 * combo);
+            rp.z -= 95;
+          } else {
+            lives -= 1;
+            invuln = 1.65;
+            combo = 1;
+            hud.setCombo(1);
+            hud.setLives(lives);
+            studio.audio.play("hit");
+            studio.hitStop(0.06);
+            studio.cameraRig.shake(0.45);
+            studio.postFx.pulseChromatic(0.014);
+            studio.particles.burst(hero.position, "#ef4444", 16, 10);
+            if (lives <= 0) {
+              studio.audio.play("gameover");
+              hud.gameOver("Hull integrity lost on the Solaris Viaduct");
+            }
           }
         }
       }
-      if (o.mesh.position.z > 22) {
-        respawnObstacle(o, -205);
+
+      // Update Gates
+      for (let i = 0; i < gates.length; i++) {
+        const g = gates[i];
+        g.relZ += speed * step;
+        if (g.relZ > 18) {
+          g.relZ -= 216;
+          g.lane = (Math.sin(elapsed + i * 2.3) * 4.2);
+          g.cleared = false;
+        }
+        g.mesh.position.set(road.curveX(g.relZ) + g.lane, road.elevationY(g.relZ), g.relZ);
+        g.mesh.rotation.y = road.tangentAngle(g.relZ);
+        if (isPlaying && !g.cleared && Math.abs(g.relZ) < 2.2 && Math.abs(g.mesh.position.x - hero.position.x) < 3.4) {
+          g.cleared = true;
+          combo = Math.min(8, combo + 1);
+          comboTimer = 4.2;
+          energy = Math.min(100, energy + 26);
+          const pts = 150 * combo;
+          score += pts;
+          hud.setCombo(combo);
+          hud.toast("BOOST GATE x" + combo);
+          studio.audio.play("boost");
+          studio.particles.ring(hero.position, "#f59e0b", 5.2);
+        }
       }
-    }
 
-    // Distance scoring & wave progression
-    if (mode === "playing") {
-      distAcc += speed * step * 0.35;
-      if (distAcc >= 1) {
-        const add = Math.floor(distAcc);
-        distAcc -= add;
-        score += add;
-        hud.setScore(score);
+      // Update Collectible Shards
+      for (let i = 0; i < shards.length; i++) {
+        const s = shards[i];
+        s.relZ += speed * step;
+        if (s.relZ > 16) {
+          s.relZ -= 200;
+          s.lane = Math.sin(elapsed * 0.7 + i * 1.9) * 5.6;
+          s.active = true;
+          s.mesh.visible = true;
+        }
+        s.mesh.position.set(road.curveX(s.relZ) + s.lane, road.elevationY(s.relZ) + 1.25, s.relZ);
+        s.mesh.rotation.y += step * 2.6;
+        if (isPlaying && s.active && Math.abs(s.relZ) < 1.9 && Math.abs(s.mesh.position.x - hero.position.x) < 2.1) {
+          s.active = false;
+          s.mesh.visible = false;
+          score += 50 * combo;
+          energy = Math.min(100, energy + 8);
+          studio.audio.play("coin");
+          studio.particles.burst(s.mesh.position, "#fbbf24", 10, 7);
+        }
       }
-      const nextWave = 1 + Math.floor(score / 800);
-      if (nextWave > wave) {
-        wave = nextWave;
-        hud.setWave(wave);
-        hud.toast("Sector " + wave + " — Speed Surge");
-        studio.audio.play("win");
+
+      if (isPlaying) {
+        score += step * speed * 0.45 * combo;
+        const nextWave = 1 + Math.floor(score / 1800);
+        if (nextWave > wave) {
+          wave = nextWave;
+          hud.setWave(wave);
+          sdk.levelComplete(wave - 1);
+          hud.toast("SECTOR " + wave + " — PACE UP!");
+          studio.audio.play("win");
+        }
+        hud.setScore(Math.floor(score));
+        hud.setEnergy(Math.round(energy));
+        hud.setSpeed(Math.round(speed * 5.6));
+        studio.audio.setEngineRpm(THREE.MathUtils.clamp((speed - 36) / 42, 0.1, 1));
+      } else {
+        studio.audio.setEngineRpm(0);
       }
-      hud.setSpeed(Math.round(speed * 5.2));
-      hud.setEnergy(energy);
-    }
 
-    studio.particles.update(step);
+      vHeroPos.copy(hero.position);
+      if (mode === "attract") {
+        vAttractCenter.set(hero.position.x, hero.position.y + 1.2, -10);
+        studio.cameraRig.orbitAttract(vAttractCenter, 16, 6.2, 0.28, elapsed);
+      } else {
+        studio.cameraRig.chaseDrift(
+          vHeroPos,
+          roadYaw,
+          THREE.MathUtils.clamp((speed - 44) / 34, 0, 1),
+          steerInput,
+          step,
+          { distance: 9.2, height: 4.1, baseFov: 60, boostFov: 76 }
+        );
+      }
 
-    // Camera choreography
-    if (mode === "attract") {
-      _attractCenter.set(playerX * 0.4, 1.3, -2);
-      studio.cameraRig.orbitAttract(_attractCenter, 10.5, 4.4, 0.34, elapsed);
-      studio.cameraRig.setFov(58, step);
-    } else {
-      studio.cameraRig.follow(
-        player.position,
-        _camOffset,
-        _camLook,
-        step,
-        7.5,
-        -playerVx * 0.005
-      );
-      studio.cameraRig.setFov(boosting ? 72 : 60, step);
-    }
-  }
-
-  return { update, reset, dispose() {} };
-}`;
+      studio.particles.update(step);
+    },
+    reset: resetRun,
+    continueRun() {
+      lives = 2;
+      invuln = 2.4;
+      energy = 100;
+      hud.setLives(lives);
+      hud.setEnergy(100);
+    },
+    dispose() {
+      studio.audio.setEngineRpm(0);
+    },
+  };
+}
+`;
